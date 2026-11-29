@@ -36,8 +36,8 @@
       <aside class="tool-rail" aria-label="Инструменты">
         <div class="tool-group">
           <button class="tool active" data-tool="select" title="Перемещение (V)"><span>↖</span></button>
-          <button class="tool" data-tool="brush" title="Кисть (B)"><span>✎</span></button>
-          <button class="tool" data-tool="pencil" title="Карандаш (N)"><span>⌁</span></button>
+          <button class="tool" data-tool="brush" title="Кисть (B; Shift — фиксировать угол, шаг 45°)"><span>✎</span></button>
+          <button class="tool" data-tool="pencil" title="Карандаш (N; Shift — фиксировать угол, шаг 45°)"><span>⌁</span></button>
           <button class="tool" data-tool="eraser" title="Ластик (E)"><span>◩</span></button>
           <button class="tool" data-tool="fill" title="Заливка (G)"><span>▰</span></button>
           <button class="tool" data-tool="line" title="Линия (L)"><span>／</span></button>
@@ -139,6 +139,7 @@
               <button id="addLayerKeyframe" title="Добавить ключевой кадр активного слоя">◆</button>
               <button id="addBlankKeyframe" title="Добавить пустой ключевой кадр активного слоя">◇</button>
               <button id="clearLayerFrame" title="Удалить содержимое текущего кадра активного слоя">⌫</button>
+              <button id="clearCanvasFrame" title="Очистить весь текущий кадр на всех слоях" aria-label="Очистить весь текущий кадр на всех слоях">✕</button>
               <button id="addFrame" title="Добавить кадр">＋ Кадр</button>
               <button id="copyFrame" title="Копировать кадр">▣</button>
               <select id="tweenEasing" aria-label="Кривая easing" title="Кривая motion tween"><option value="linear">Linear</option><option value="ease-in">Ease in</option><option value="ease-out">Ease out</option><option value="ease-in-out">Ease in/out</option></select>
@@ -202,7 +203,7 @@
             <div id="gradientStops" class="gradient-stops"></div>
             <div class="quick-actions"><button id="addGradientStop" type="button">＋ Стоп</button><button id="applyGradient" type="button">Применить к выделенному</button></div>
             <div class="quick-actions"><button id="removeGradient" type="button">Убрать градиент</button></div>
-            <div class="property-row"><span>Толщина обводки</span><div class="value-input"><input id="strokeWidth" type="number" min="0" max="80" value="4"><small>px</small></div></div>
+            <div class="property-row"><span>Толщина обводки</span><div class="value-input stroke-width-input"><button type="button" id="strokeWidthDown" aria-label="Уменьшить толщину обводки" title="Уменьшить на 1 px">−</button><input id="strokeWidth" type="number" min="0" max="80" value="4"><button type="button" id="strokeWidthUp" aria-label="Увеличить толщину обводки" title="Увеличить на 1 px">+</button><small>px</small></div></div>
             <div class="property-row"><span>Скругление углов</span><div class="value-input"><input id="cornerRadius" type="number" min="0" max="300" value="18" disabled><small>px</small></div></div>
             <div class="property-row"><span>Стиль обводки</span><select id="strokeStyle"><option value="solid">Сплошная</option><option value="dashed">Пунктирная</option><option value="dotted">Точечная</option></select></div>
             <div class="property-row"><span>Непрозрачность</span><div class="range-value"><input type="range" id="objectOpacity" min="0" max="100" value="100"><small id="objectOpacityValue">100%</small></div></div>
@@ -220,8 +221,18 @@
           </div>
           <div class="panel-section selection-section">
             <div class="section-title"><span>Выделение</span><button id="invertSelection">Инвертировать</button></div>
-            <div class="selection-actions"><button>＋ Добавить</button><button>− Вычесть</button><button>⌁ Растушёвка</button></div>
-            <div class="property-row"><span>Сохранить в канал</span><button class="text-action" id="saveSelection">Сохранить</button></div>
+            <div class="selection-actions">
+              <button type="button" data-selection-mode="replace" aria-pressed="true">Заменить</button>
+              <button type="button" data-selection-mode="add" aria-pressed="false">＋ Добавить</button>
+              <button type="button" data-selection-mode="subtract" aria-pressed="false">− Вычесть</button>
+            </div>
+            <button type="button" class="selection-feather" disabled title="Растушёвка пиксельных масок ещё не реализована">⌁ Растушёвка краёв · в разработке</button>
+            <div class="selection-channel-controls">
+              <label for="selectionChannelName">Сохранить выделение объектов</label>
+              <div><input id="selectionChannelName" type="text" maxlength="80" placeholder="Название выделения"><button type="button" id="saveSelection">Сохранить</button></div>
+              <label for="selectionChannel">Сохранённые выделения</label>
+              <div><select id="selectionChannel"><option value="">Нет сохранённых выделений</option></select><button type="button" id="loadSelection">Загрузить</button><button type="button" id="deleteSelectionChannel">Удалить</button></div>
+            </div>
           </div>
         </div>
         <div class="panel-content hidden" id="layersView">
@@ -325,6 +336,21 @@
       </div>
       <div class="settings-body hidden" id="accountView">
         <div class="settings-intro"><div class="sparkle">☁</div><div><h3>Аккаунт и синхронизация</h3><p>Войдите, чтобы синхронизировать проекты между веб-версией и desktop. Пароль проверяется сервером, а CAPTCHA показывается только в веб-версии.</p></div></div>
+        <div class="account-overview">
+          <div><span>Тариф</span><strong id="accountPlanStatus">Бесплатный · 100 ИИ-токенов в день</strong></div>
+          <div><span>Синхронизация</span><strong id="accountSyncStatus">Локальный режим</strong></div>
+        </div>
+        <div id="billingUsagePanel" class="account-reset-panel hidden" aria-live="polite">
+          <p id="billingUsageText">ИИ-токены загружаются…</p>
+          <button type="button" class="wide-button" id="loadBillingPlans">Обновить лимиты тарифа</button>
+        </div>
+        <div id="guestModePanel" class="account-reset-panel hidden" aria-live="polite">
+          <p>Вы используете FloxZert как гостю. Проекты и настройки сохраняются на этом устройстве. В гостевом режиме отсутствует облачная синхронизация и доступ к данным на другом устройстве.</p>
+          <button type="button" class="wide-button" id="guestExportBackup">Экспортировать гостевую резервную копию</button>
+          <button type="button" class="wide-button" id="guestImportBackup">Импортировать гостевую резервную копию</button>
+          <input id="guestBackupImport" type="file" accept="application/json,.json" hidden>
+          <button type="button" class="wide-button" id="guestExit">Выйти из гостевого режима</button>
+        </div>
         <form id="accountForm" class="account-form">
           <label class="avatar-field" id="accountAvatarField">Аватар
             <span class="account-avatar" id="accountAvatarPreview">A</span>
@@ -344,13 +370,47 @@
               <option value="team">Team · 2 000 ИИ-токенов в день</option>
             </select>
           </label>
-          <label class="account-consent" id="accountConsentField"><input id="accountConsent" type="checkbox"> Я принимаю условия использования и политику конфиденциальности</label>
+          <label class="account-consent" id="accountConsentField"><input id="accountConsent" type="checkbox"> Я принимаю условия использования v2026-11-29 и политику конфиденциальности v2026-11-29</label>
           <div class="account-captcha hidden" id="accountCaptcha"></div>
           <button type="submit" class="wide-button" id="accountSubmit">Создать аккаунт</button>
+          <button type="button" class="wide-button hidden" id="saveCloudProfile">Сохранить профиль облака</button>
           <button type="button" class="wide-button account-mode-toggle" id="accountModeToggle">Уже есть аккаунт? Войти</button>
+          <button type="button" class="wide-button hidden" id="accountMagicLinkRequest">Войти по ссылке на email</button>
+          <button type="button" class="wide-button hidden" id="accountEmailVerificationResend">Не получили письмо подтверждения?</button>
+          <button type="button" class="wide-button hidden" id="accountPasswordResetRequest">Забыли пароль?</button>
+          <button type="button" class="wide-button hidden" id="accountSsoContinue">Продолжить через корпоративный SSO</button>
           <button type="button" class="wide-button hidden" id="accountLogout">Выйти из аккаунта</button>
         </form>
-        <div class="provider-grid">
+        <div id="totpChallengePanel" class="account-reset-panel hidden" aria-live="polite">
+          <p>Введите одноразовый код из приложения-аутентификатора или резервный код.</p>
+          <label>Код 2FA <input id="totpChallengeCode" type="text" autocomplete="one-time-code" maxlength="32" placeholder="123456"></label>
+          <button type="button" class="wide-button" id="confirmTotpLogin">Подтвердить вход</button>
+          <button type="button" class="wide-button" id="cancelTotpLogin">Отмена</button>
+          <p id="totpChallengeStatus" role="status"></p>
+        </div>
+        <div id="totpSetupPanel" class="account-reset-panel hidden" aria-live="polite">
+          <p>Добавьте секрет в Google Authenticator, Microsoft Authenticator или совместимое приложение.</p>
+          <label>Секрет TOTP <input id="totpSetupSecret" type="text" readonly></label>
+          <button type="button" class="wide-button" id="copyTotpSecret">Скопировать секрет</button>
+          <label>Код из приложения <input id="totpSetupCode" type="text" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+          <button type="button" class="wide-button" id="confirmTotpSetup">Включить 2FA</button>
+          <label>Резервные коды <textarea id="totpBackupCodes" rows="5" readonly></textarea></label>
+          <button type="button" class="wide-button" id="cancelTotpSetup">Закрыть настройку</button>
+          <p id="totpSetupStatus" role="status"></p>
+        </div>
+        <div class="account-two-factor-actions">
+          <button type="button" class="wide-button" id="enableTotp">Настроить 2FA</button>
+          <button type="button" class="wide-button hidden" id="disableTotp">Отключить 2FA</button>
+        </div>
+        <div id="passwordResetPanel" class="account-reset-panel hidden" aria-live="polite">
+          <p>Введите новый пароль для аккаунта. Ссылка сброса действует 60 минут и используется один раз.</p>
+          <label>Новый пароль <input id="resetPassword" type="password" minlength="10" maxlength="128" autocomplete="new-password"></label>
+          <label>Повторите пароль <input id="resetPasswordConfirm" type="password" minlength="10" maxlength="128" autocomplete="new-password"></label>
+          <button type="button" class="wide-button" id="confirmPasswordReset">Сохранить новый пароль</button>
+          <button type="button" class="wide-button" id="cancelPasswordReset">Вернуться ко входу</button>
+          <p id="passwordResetStatus" role="status"></p>
+        </div>
+        <div class="provider-grid" id="accountProviderGrid">
           <button type="button" class="provider-button" data-provider="google">Google</button>
           <button type="button" class="provider-button" data-provider="github">GitHub</button>
           <button type="button" class="provider-button" data-provider="apple">Apple</button>
@@ -361,13 +421,29 @@
       <div class="settings-body hidden" id="learningView">
         <div class="settings-intro"><div class="sparkle">i</div><div><h3>Обучение и справка</h3><p>Интерактивные шаги, шаблоны, челленджи и чек-лист первых действий.</p></div></div>
         <div id="learningChecklist" class="learning-list"></div>
+        <div class="learning-section">
+          <h3>Стартовые проекты</h3>
+          <div id="learningTemplates" class="learning-template-grid"></div>
+        </div>
+        <div class="learning-section">
+          <h3>Челленджи</h3>
+          <div id="learningChallenges" class="learning-template-grid"></div>
+        </div>
+        <div class="learning-section">
+          <h3>Официальные уроки офлайн</h3>
+          <div id="learningTutorials" class="learning-template-grid"></div>
+        </div>
+        <div class="learning-section">
+          <h3>Сообщество и сертификация</h3>
+          <div id="learningCommunity" class="learning-template-grid"></div>
+        </div>
         <button type="button" id="restartGuide" class="wide-button">Повторить приветственный гайд</button>
       </div>
       <div class="shortcuts-view hidden" id="shortcutsView">
         <div class="settings-intro"><div class="sparkle">⌘</div><div><h3>Горячие клавиши</h3><p>Ищите действие по названию или сочетанию. Включайте и выключайте назначения, не теряя их; для пользовательских действий задавайте режим и контекст.</p></div></div>
         <div class="shortcut-toolbar"><input id="shortcutSearch" type="search" placeholder="Поиск по названию действия или сочетанию…" autocomplete="off"><span id="shortcutCount" class="shortcut-count" aria-live="polite"></span><button type="button" id="enableShortcuts">Включить доступные</button><button type="button" id="exportShortcutProfile">Экспорт профиля</button><button type="button" id="importShortcutProfile">Импорт профиля</button><input id="shortcutProfileFile" type="file" accept="application/json,.json" hidden><button type="button" id="resetShortcuts">Сбросить</button></div>
         <div class="shortcut-list" id="shortcutList" role="list"></div>
-        <div class="shortcut-help">Настройте режим «Нажатие», «Удержание» (0,4 с), «Двойное» (повтор за 0,35 с) или «Долгое» (0,9 с), а также контекст: «Везде», «Холст», «Таймлайн» или «ИИ». Кнопка «Включить доступные» включает назначения с проверкой конфликтов. Системные [SYSTEM] нельзя выключить, но режим и контекст можно настроить. Можно назначить до 1000 сочетаний на весь каталог; сочетания привязаны к доступным командам редактора, а не к функциям, которые ещё не реализованы. Импорт профиля проверяет неизвестные действия, недопустимые клавиши и конфликты. На Mac используйте ⌘ вместо Ctrl; зарезервированные сочетания ОС не назначаются.</div>
+        <div class="shortcut-help">Настройте режим «Нажатие», «Удержание» (0,4 с), «Двойное» (повтор за 0,35 с) или «Долгое» (0,9 с), а также контекст: «Везде», «Холст», «Таймлайн» или «ИИ». Кнопка «Включить доступные» включает назначения с проверкой конфликтов. Системные [SYSTEM] нельзя выключить, но режим и контекст можно настроить. Можно назначить до 2000 сочетаний на весь каталог; сочетания привязаны к доступным командам редактора, а не к функциям, которые ещё не реализованы. Импорт профиля проверяет неизвестные действия, недопустимые клавиши и конфликты. На Mac используйте ⌘ вместо Ctrl; зарезервированные сочетания ОС не назначаются.</div>
       </div>
       <div class="modal-footer"><span>Настройки сохраняются автоматически</span><button class="export-button" id="doneSettings">Готово</button></div>
     </section>

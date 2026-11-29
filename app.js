@@ -7,7 +7,7 @@
   const turnstileSiteKey=typeof floxConfig.turnstileSiteKey==='string'?floxConfig.turnstileSiteKey.trim():'';
   const nativeFetch=window.fetch.bind(window);
   window.fetch=(input,init={})=>{
-    if(typeof input==='string'&&cloudApiBase&&/^\/api\/(auth(?:\/|$)|projects(?:\/|$)|preferences(?:\/|$)|multiplayer(?:\/|$))/.test(input)){
+    if(typeof input==='string'&&cloudApiBase&&/^\/api\/(auth(?:\/|$)|projects(?:\/|$)|preferences(?:\/|$)|sync-state(?:\/|$)|multiplayer(?:\/|$))/.test(input)){
       const headers=new Headers(init.headers||{}),token=localStorage.getItem('floxzert-cloud-token');
       if(token)headers.set('Authorization',`Bearer ${token}`);
       return nativeFetch(`${cloudApiBase}${input}`,{...init,headers});
@@ -43,11 +43,22 @@
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,state})
       });
       const result=await response.json();
+      if(response.status===202&&result.totp_required){
+        activeTotpChallenge=result.challenge||'';
+        $('accountForm').classList.add('hidden');
+        $('accountProviderGrid').classList.add('hidden');
+        $('totpChallengePanel').classList.remove('hidden');
+        $('totpChallengeStatus').textContent='Введите код из приложения-аутентификатора.';
+        $('totpChallengeCode').value='';
+        $('totpChallengeCode').focus();
+        return;
+      }
       if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
       if(!result.token||!result.user)throw new Error('Сервер не подтвердил вход');
       localStorage.setItem('floxzert-cloud-token',result.token);
       localStorage.setItem('floxzert-cloud-expires-at',String(result.expires_at||''));
       localStorage.setItem('floxzert-account',JSON.stringify(result.user));
+      syncTotpButtons(Boolean(result.user.totp_enabled));
       localStorage.setItem('floxzert-guest','false');
       $('accountEmail').value=result.user.email||'';
       $('accountName').value=result.user.name||'';
@@ -61,6 +72,45 @@
       console.error('OAuth exchange failed',error);
       oauthReturnMessage=`Вход не выполнен: ${error.message||'не удалось создать сессию'}`;
     })
+  }
+  async function completeMagicLogin(result){
+    if(result.totp_required){
+      activeTotpChallenge=result.challenge||'';
+      $('accountForm').classList.add('hidden');
+      $('accountProviderGrid').classList.add('hidden');
+      $('totpChallengePanel').classList.remove('hidden');
+      $('totpChallengeStatus').textContent='Введите код из приложения-аутентификатора.';
+      $('totpChallengeCode').value='';
+      $('totpChallengeCode').focus();
+      return;
+    }
+    if(typeof result.token!=='string'||!result.user?.email)throw new Error('Сервер не подтвердил вход');
+    const previous=JSON.parse(localStorage.getItem('floxzert-account')||'null');
+    const profile={
+      email:result.user.email,name:result.user.name||'',
+      language:previous?.language||$('accountLanguage').value,
+      timezone:previous?.timezone||$('accountTimezone').value,
+      plan:result.user.plan||'free',consent:Boolean(previous?.consent),
+      totp_enabled:Boolean(result.user.totp_enabled)
+    };
+    localStorage.setItem('floxzert-cloud-token',result.token);
+    localStorage.setItem('floxzert-cloud-expires-at',String(result.expires_at||''));
+    localStorage.setItem('floxzert-account',JSON.stringify(profile));
+    localStorage.setItem('floxzert-guest','false');
+    syncTotpButtons(profile.totp_enabled);
+    $('accountEmail').value=profile.email;
+    $('accountName').value=profile.name;
+    $('accountPassword').value='';
+    setAccountMode('login');
+    syncAccountOverview(profile);
+    $('accountStatus').textContent=`Вход выполнен: ${profile.name||profile.email} · облачная синхронизация включена`;
+    $('accountLogout').classList.remove('hidden');
+    enterAccount();
+    updateAiAccess();
+    await initializeProjectStorage();
+    if(!apiReady)throw new Error('Вход выполнен, но облачный проект не загрузился. Проверьте подключение и повторите попытку.');
+    loadAiProvider();
+    notify('Вход по ссылке выполнен');
   }
   const labels = {select:'Перемещение',brush:'Кисть',pencil:'Карандаш',eraser:'Ластик',fill:'Заливка',line:'Линия',rect:'Прямоугольник',roundrect:'Скруглённый прямоугольник',ellipse:'Эллипс',triangle:'Треугольник',polygon:'Многоугольник',star:'Звезда',text:'Текст',lasso:'Свободное лассо',magic:'Быстрое выделение',blur:'Размытие',eyedropper:'Пипетка'};
   const AI_MODELS={'flox-mini':['Flox Mini 0.1.0.1'],flox:['Flox 0.1.0.1'],floxzert:['Flox Mini 0.1.0.1'],gemini:['gemini-2.5-flash','gemini-2.5-pro'],openai:['gpt-4o-mini','gpt-4.1-mini','gpt-4o'],anthropic:['claude-haiku-4-5','claude-sonnet-4-5'],deepseek:['deepseek-chat','deepseek-reasoner'],custom:['custom']};
@@ -82,6 +132,10 @@
     {id:'delete',title:'Удалить выделенное',category:'Правка',keys:['Delete','Backspace']},
     {id:'selectAll',title:'Выделить все объекты кадра',category:'Выделение',keys:['Ctrl+A']},
     {id:'deselect',title:'Снять выделение',category:'Выделение',keys:['Ctrl+Shift+A']},
+    {id:'selectionInvert',title:'Инвертировать выделение текущего кадра',category:'Выделение',keys:['Ctrl+Alt+Shift+I']},
+    {id:'selectionModeReplace',title:'Режим выделения: заменить',category:'Выделение',keys:['Ctrl+Alt+Shift+1']},
+    {id:'selectionModeAdd',title:'Режим выделения: добавить',category:'Выделение',keys:['Ctrl+Alt+Shift+2']},
+    {id:'selectionModeSubtract',title:'Режим выделения: вычесть',category:'Выделение',keys:['Ctrl+Alt+Shift+3']},
     {id:'commandPalette',title:'Открыть командную палитру',category:'Окно',keys:['Ctrl+K']},
     {id:'settings',title:'Открыть настройки',category:'Окно',keys:['Ctrl+,']},
     {id:'help',title:'Справка по рабочим сочетаниям',category:'Окно',keys:['F1']},
@@ -125,6 +179,7 @@
     {id:'addKeyframe',title:'Добавить ключевой кадр активного слоя',category:'Анимация',keys:['K']},
     {id:'addBlankKeyframe',title:'Добавить пустой ключевой кадр активного слоя',category:'Анимация',keys:['Ctrl+Shift+K']},
     {id:'clearLayerFrame',title:'Очистить кадр активного слоя',category:'Анимация',keys:['Ctrl+Alt+Shift+K']},
+    {id:'clearCanvasFrame',title:'Очистить весь кадр на всех слоях',category:'Анимация',keys:[]},
     {id:'frameMarker',title:'Добавить маркер кадра',category:'Анимация',keys:['Ctrl+Alt+,']},
     {id:'toggleLoop',title:'Включить / выключить зацикливание',category:'Анимация',keys:['Ctrl+Alt+L']},
     {id:'play',title:'Воспроизвести / пауза',category:'Анимация',keys:['Space']},
@@ -138,18 +193,18 @@
     {id:'toggleStroke',title:'Включить / выключить обводку',category:'Фигура',keys:['Shift+K']},
     {id:'removeStroke',title:'Убрать обводку у выделенного',category:'Фигура',keys:['Alt+K']}
   ];
-  const MAX_SHORTCUTS_PER_ACTION=1000, MAX_SHORTCUT_BINDINGS=1000;
+  const MAX_SHORTCUTS_PER_ACTION=1000, MAX_SHORTCUT_BINDINGS=2000;
   const SYSTEM_SHORTCUT_IDS=new Set(['save','saveAs','open','newProject','undo','redo','copy','cut','paste','delete','selectAll','deselect','help']);
   const SHORTCUT_MODES=['press','hold','double','long'];
   const SHORTCUT_CONTEXTS=['global','canvas','timeline','assistant'];
   let activeShortcutContext='global', pendingShortcutHolds=new Map(), lastShortcutPresses=new Map();
-  let tool = 'select', zoom = 1, drawing = false, start = null, preview = null, movingObject = null, moveLast = null, movingDirty = false, selectedId = null, currentFrame = 1, frameCount = 12, playing = false, onion = false;
+  let tool = 'select', zoom = 1, drawing = false, start = null, preview = null, movingObject = null, moveLast = null, movingDirty = false, selectedId = null, selectionMode='replace', currentFrame = 1, frameCount = 12, playing = false, onion = false;
   let spacePanning=false,panState=null,panOffset={x:0,y:0};
   let marquee = null, lassoSelection = null, transformState = null, blurStroke = null;
   let layers = [{id:'layer-1',name:'Эскиз',visible:true,locked:false,opacity:100},{id:'layer-2',name:'Персонаж',visible:true,locked:false,opacity:100},{id:'layer-3',name:'Фон',visible:true,locked:false,opacity:100}], draggedLayerId=null;
   let layerOpacityById = new Map(layers.map(layer=>[layer.id,layer.opacity]));
   let activeLayer = 'layer-2', objects = [], history = [], redoStack = [], assets = [], imageCache = new Map(), selectedIds = new Set(), clipboard = [];
-  let frameStates = {}, settings = {curve_smoothing:'off',smoothing_sensitivity:50,smoothing_jitter_threshold:6,features:{},shortcuts:{},shortcut_enabled:{},shortcut_options:{},timeline_fps:12,onion_mode:'off',onion_frames:2,loop_enabled:true,loop_start:1,loop_end:12,playback_speed:1,tween_easing:'linear',motion_tween_duration:12,frame_markers:{},blank_keyframes:{},default_fill_enabled:true,fill_gradient_enabled:false,fill_gradient_type:'linear',fill_gradient_angle:0,fill_gradient_stops:[{offset:0,color:'#f0a36b'},{offset:100,color:'#e05d8a'}],frame_quality_scale:1,brush_size:8,blur_radius:8,stroke_color:'#f0a36b',fill_color:'#f0a36b',shadow_color:'#20202a',shadow_enabled:false}, recordingShortcut = null, paletteIndex = 0;
+  let frameStates = {}, settings = {curve_smoothing:'off',smoothing_sensitivity:50,smoothing_jitter_threshold:6,features:{},shortcuts:{},shortcut_enabled:{},shortcut_options:{},selection_channels:{},timeline_fps:12,onion_mode:'off',onion_frames:2,loop_enabled:true,loop_start:1,loop_end:12,playback_speed:1,tween_easing:'linear',motion_tween_duration:12,frame_markers:{},blank_keyframes:{},default_fill_enabled:true,fill_gradient_enabled:false,fill_gradient_type:'linear',fill_gradient_angle:0,fill_gradient_stops:[{offset:0,color:'#f0a36b'},{offset:100,color:'#e05d8a'}],frame_quality_scale:1,brush_size:8,blur_radius:8,stroke_color:'#f0a36b',fill_color:'#f0a36b',shadow_color:'#20202a',shadow_enabled:false}, recordingShortcut = null, paletteIndex = 0;
   Object.assign(settings,{background_color:'#fbfaf7',grid_enabled:false,grid_size:100,grid_snap_enabled:false,grid_diagonals_enabled:false,preview_quality:'balanced',curve_smoothing_enabled:false});
   let currentProjectId = null, currentProjectRole='owner', projectRevision = 0, apiReady = false, saveTimer = null, saveInFlight = false, savePending = false, projectDirty = false, saveBlocked = false;
   let multiplayerUserId = null;
@@ -299,6 +354,17 @@
       (gradient.type==='radial'||(Number.isFinite(Number(gradient.angle))&&Math.abs(Number(gradient.angle))<=360))&&
       gradient.stops.every(stop=>stop&&Number.isFinite(Number(stop.offset))&&Number(stop.offset)>=0&&Number(stop.offset)<=100&&/^#[0-9a-f]{6}$/i.test(stop.color||''))
   }
+  function normalizeSelectionChannels(value){
+    if(!value||typeof value!=='object'||Array.isArray(value))return {};
+    const channels={};let totalIds=0;
+    for(const [name,ids] of Object.entries(value)){
+      if(Object.keys(channels).length>=100||typeof name!=='string'||!name.trim()||name.length>80||!Array.isArray(ids)||ids.length>10000)continue;
+      const unique=[...new Set(ids.filter(id=>typeof id==='string'&&id.length>0&&id.length<=128))];
+      if(totalIds+unique.length>50000)continue;
+      channels[name]=unique;totalIds+=unique.length
+    }
+    return channels
+  }
   function applyProjectData(data){
     clearRenderCaches();
     objects=data.objects||[];
@@ -317,6 +383,7 @@
     settings.shortcuts=settings.shortcuts&&typeof settings.shortcuts==='object'&&!Array.isArray(settings.shortcuts)?settings.shortcuts:{};
     settings.shortcut_enabled=settings.shortcut_enabled&&typeof settings.shortcut_enabled==='object'&&!Array.isArray(settings.shortcut_enabled)?settings.shortcut_enabled:{};
     settings.shortcut_options=settings.shortcut_options&&typeof settings.shortcut_options==='object'&&!Array.isArray(settings.shortcut_options)?settings.shortcut_options:{};
+    settings.selection_channels=normalizeSelectionChannels(settings.selection_channels);
     settings.frame_markers=settings.frame_markers||{};
     settings.blank_keyframes=settings.blank_keyframes||{};
     settings.fill_gradient_stops=normalizeGradientStops(settings.fill_gradient_stops);
@@ -340,7 +407,7 @@
     $('smoothingJitterValue').textContent=`${settings.smoothing_jitter_threshold} px`;
     syncTimelineControls();
     document.querySelectorAll('[data-feature]').forEach(input=>input.checked=Boolean(settings.features[input.dataset.feature]));
-    renderShortcutList()
+    renderShortcutList();renderSelectionChannels()
   }
   function updateSaveStatus(text,kind=''){
     const el=$('saveStatus');
@@ -348,8 +415,8 @@
     el.lastChild.textContent=` ${text}`;
     $('storageStatus').textContent=apiReady?(cloudApiBase?'Облако · синхронизация':'Python · SQLite · версии включены'):'Браузер · сохранение на устройстве'
   }
-  function save(){projectDirty=true;try{localStorage.setItem('floxzert-project',JSON.stringify(projectData()));if(currentProjectId)localStorage.setItem('floxzert-project-id',currentProjectId)}catch(e){console.error('Local project cache could not be saved',e);updateSaveStatus('Локальное сохранение недоступно','error')}if(!apiReady)return;if(saveBlocked){updateSaveStatus('Сохранение приостановлено — проверьте конфликт','error');return}clearTimeout(saveTimer);updateSaveStatus('Есть несохранённые изменения','saving');saveTimer=setTimeout(persistProject,400)}
-  async function persistProject(){if(!apiReady||!currentProjectId||!projectDirty||saveBlocked)return;if(saveInFlight){savePending=true;return}saveInFlight=true;savePending=false;projectDirty=false;const snapshot=projectData();try{const response=await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:snapshot,expected_revision:projectRevision})});const result=await response.json();if(response.status===409){projectDirty=true;saveBlocked=true;updateSaveStatus('Конфликт версий — сохранение остановлено','error');console.error('Project revision conflict',result);return}if(response.status===403){projectDirty=true;saveBlocked=true;updateSaveStatus('Нет прав на редактирование · изменения сохранены только в этом браузере','error');notify('Для этого проекта доступен только просмотр');return}if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);projectRevision=result.revision;updateSaveStatus('Все изменения сохранены')}catch(error){projectDirty=true;saveBlocked=true;updateSaveStatus('Ошибка сервера — данные в этом браузере','error');console.error('Project save failed',error)}finally{saveInFlight=false;if(savePending&&!saveBlocked){savePending=false;saveTimer=setTimeout(persistProject,100)}}}
+  function save(){projectDirty=true;try{localStorage.setItem('floxzert-project',JSON.stringify(projectData()));if(currentProjectId)localStorage.setItem('floxzert-project-id',currentProjectId)}catch(e){console.error('Local project cache could not be saved',e);updateSaveStatus('Локальное сохранение недоступно','error')}if(!apiReady)return;if(currentProjectRole==='viewer'){projectDirty=false;updateSaveStatus('Только просмотр · изменения не отправлены','error');return}if(saveBlocked){updateSaveStatus('Сохранение приостановлено — проверьте конфликт','error');return}clearTimeout(saveTimer);updateSaveStatus('Есть несохранённые изменения','saving');saveTimer=setTimeout(persistProject,400)}
+  async function persistProject(){if(!apiReady||!currentProjectId||!projectDirty||saveBlocked)return;if(currentProjectRole==='viewer'){projectDirty=false;updateSaveStatus('Только просмотр · изменения не отправлены','error');return}if(saveInFlight){savePending=true;return}saveInFlight=true;savePending=false;projectDirty=false;const snapshot=projectData();try{const response=await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:snapshot,expected_revision:projectRevision})});const result=await response.json();if(response.status===409){projectDirty=true;saveBlocked=true;updateSaveStatus('Конфликт версий — сохранение остановлено','error');console.error('Project revision conflict',result);return}if(response.status===403){projectDirty=true;saveBlocked=true;updateSaveStatus('Нет прав на редактирование · изменения сохранены только в этом браузере','error');notify('Для этого проекта доступен только просмотр');return}if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);projectRevision=result.revision;updateSaveStatus('Все изменения сохранены')}catch(error){projectDirty=true;saveBlocked=true;updateSaveStatus('Ошибка сервера — данные в этом браузере','error');console.error('Project save failed',error)}finally{saveInFlight=false;if(savePending&&!saveBlocked){savePending=false;saveTimer=setTimeout(persistProject,100)}}}
   async function flushSave(){clearTimeout(saveTimer);while(saveInFlight)await new Promise(resolve=>setTimeout(resolve,25));if(saveBlocked)throw new Error('Сохранение заблокировано из-за конфликта или ошибки сервера');if(apiReady&&projectDirty)await persistProject();while(saveInFlight)await new Promise(resolve=>setTimeout(resolve,25));if(saveBlocked)throw new Error('Сохранение заблокировано из-за конфликта или ошибки сервера');if(apiReady&&projectDirty)await flushSave()}
   function load(){try{const p=JSON.parse(localStorage.getItem('floxzert-project')||'null');if(p)applyProjectData({...p,frame_count:p.frame_count||p.frameCount})}catch(e){console.error('Local project cache could not be loaded',e)}}
   function migrateLegacyCanvas(data){if(Number.isInteger(data.width))return data;const migrated=JSON.parse(JSON.stringify(data));for(const object of migrated.objects||[]){for(const key of ['x','y','x2','y2','width','textSize'])if(typeof object[key]==='number')object[key]*=2;for(const point of object.points||[]){point.x*=2;point.y*=2}}migrated.width=canvas.width;migrated.height=canvas.height;return migrated}
@@ -381,13 +448,13 @@
       projectRevision=project.revision;
       projectDirty=false;
       saveBlocked=false;
-      if(localData&&!project.data.objects.length){
+      if(localData&&!project.data.objects.length&&currentProjectRole!=='viewer'){
         applyProjectData(localData);
         apiReady=true;
         projectDirty=true;
         await persistProject();
         if(saveBlocked||projectDirty)throw new Error('Local project could not be uploaded safely');
-      }else if(cloudApiBase&&localData?.objects.length&&!list.projects.some(item=>item.id===savedId)){
+      }else if(cloudApiBase&&localData?.objects.length&&!list.projects.some(item=>item.id===savedId)&&currentProjectRole!=='viewer'){
         const importResponse=await fetch('/api/projects/import',{
           method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({data:localData})
@@ -438,6 +505,25 @@
     }
     return best
   }
+  function constrainLineEndpoint(origin,point){
+    const dx=point.x-origin.x,dy=point.y-origin.y,distance=Math.hypot(dx,dy);
+    const angleIndex=Math.round(Math.atan2(dy,dx)/(Math.PI/4)),direction=(angleIndex%8+8)%8;
+    let constrainedX,constrainedY;
+    if(settings.grid_snap_enabled){
+      const step=Math.max(10,Number(settings.grid_size)||100);
+      if(direction%2===0){
+        const length=Math.round(distance/step)*step,vectors=[[1,0],[0,1],[-1,0],[0,-1]],[vx,vy]=vectors[(direction/2)%4];
+        constrainedX=vx*length;constrainedY=vy*length
+      }else{
+        const cells=Math.round(distance/(step*Math.SQRT2)),vectors=[[1,1],[-1,1],[-1,-1],[1,-1]],[vx,vy]=vectors[(direction-1)/2];
+        constrainedX=vx*cells*step;constrainedY=vy*cells*step
+      }
+    }else{
+      const angle=direction*(Math.PI/4);
+      constrainedX=Math.cos(angle)*distance;constrainedY=Math.sin(angle)*distance
+    }
+    return {x:origin.x+constrainedX,y:origin.y+constrainedY}
+  }
   function drawGrid(){
     if(!settings.grid_enabled)return;
     const step=Math.max(10,Number(settings.grid_size)||100),majorStep=step*5;
@@ -450,7 +536,7 @@
         ctx.moveTo(x,y);ctx.lineTo(Math.min(x+step,canvas.width),Math.min(y+step,canvas.height));
         ctx.moveTo(Math.min(x+step,canvas.width),y);ctx.lineTo(x,Math.min(y+step,canvas.height));
       }
-      ctx.strokeStyle='rgba(25,65,112,.16)';ctx.setLineDash([3,5]);ctx.stroke();ctx.setLineDash([])
+      ctx.strokeStyle='rgba(25,65,112,.2)';ctx.setLineDash([]);ctx.stroke()
     }
     ctx.restore()
   }
@@ -1119,6 +1205,21 @@
     });
     return {...stroke,points}
   }
+  function snapStraightDiagonalStroke(stroke,rawPoints){
+    if(!settings.grid_snap_enabled||settings.grid_diagonals_enabled!==true||stroke.type!=='stroke'||!Array.isArray(rawPoints)||rawPoints.length<2)return null;
+    const first=rawPoints[0],last=rawPoints[rawPoints.length-1],dx=last.x-first.x,dy=last.y-first.y,length=Math.hypot(dx,dy),step=Math.max(10,Number(settings.grid_size)||100);
+    if(length<Math.max(16,step*.3)||Math.abs(Math.abs(dx)-Math.abs(dy))>Math.max(8,length*.14)||!isSegmentStraight(rawPoints,Math.max(5,Math.min(24,step*.18))))return null;
+    const positiveSlope=dx*dy>0,lineOffset=Math.round((positiveSlope?first.x-first.y:first.x+first.y)/step)*step;
+    const points=rawPoints.slice(0,8000).map(point=>{
+      if(positiveSlope){
+        const position=(point.x+point.y)/2;
+        return {...point,x:position+lineOffset/2,y:position-lineOffset/2}
+      }
+      const x=(point.x-point.y+lineOffset)/2;
+      return {...point,x,y:lineOffset-x}
+    });
+    const result={...stroke,points};delete result.rawPoints;return result
+  }
   function fillHit(p,object){
     if(!['rect','roundrect','ellipse','triangle','polygon','star','text'].includes(object.type))return false;
     const bounds=objectBounds(object),cx=bounds.x+bounds.w/2,cy=bounds.y+bounds.h/2,rotation=-(object.rotation||0)*Math.PI/180;
@@ -1265,11 +1366,11 @@
     if(tool==='select'&&beginRotationControl(p))return;
     if(!['select','eyedropper','fill','lasso','magic','blur'].includes(tool)&&layers.find(layer=>layer.id===activeLayer)?.locked){notify('Активный слой заблокирован');return}
     if(tool==='lasso'){
-      lassoSelection={points:[p],mode:e.altKey?'subtract':e.shiftKey?'add':e.ctrlKey||e.metaKey?'toggle':'replace'};
+      lassoSelection={points:[p],mode:selectionOperationForEvent(e)};
       return
     }
     if(tool==='select'||tool==='eyedropper'){
-      let found=[...currentObjects()].reverse().find(o=>hit(p,o));
+      let found=[...currentObjects()].reverse().find(o=>isSelectableObject(o)&&hit(p,o));
       if(tool==='eyedropper'&&found){strokeColor.value=found.stroke||'#24242a';return}
       if(tool==='select'&&found?.generatedTween&&!layers.find(layer=>layer.id===found.layer)?.locked){
         snapshot();
@@ -1288,15 +1389,18 @@
           if(handle){transformState={object:o,handle:handle[0],original:JSON.parse(JSON.stringify(o)),bounds:b,center:{x:cx,y:cy}};snapshot();return}
         }
       }
-      const preserveMultiSelection=Boolean(found&&selectedIds.size>1&&selectedIds.has(found.id)&&!e.ctrlKey&&!e.metaKey);
-      if(e.ctrlKey||e.metaKey){
-        markLearningComplete('Попробовать Ctrl+ЛКМ');
-        if(found){if(selectedIds.has(found.id))selectedIds.delete(found.id);else selectedIds.add(found.id);selectedId=selectedIds.has(found.id)?found.id:(selectedIds.size?[...selectedIds].pop():null)}
-        else if(!found){selectedId=selectedIds.size?[...selectedIds].pop():null}
-      }else if(preserveMultiSelection){
+      const operation=selectionOperationForEvent(e);
+      const preserveMultiSelection=Boolean(found&&operation==='replace'&&selectedIds.size>1&&selectedIds.has(found.id));
+      if(preserveMultiSelection){
         selectedId=found.id;
-      }else{
-        if(found){selectedIds.clear();selectedIds.add(found.id);selectedId=found.id}else{selectedIds.clear();selectedId=null;marquee={start:p,end:p}}
+      }else if(found||operation==='replace'){
+        setSelectionOperation(found?[found.id]:[],operation);
+      }
+      if(!found){
+        marquee={start:p,end:p,mode:operation};
+      }
+      if(found&&(e.ctrlKey||e.metaKey)){
+        markLearningComplete('Попробовать Ctrl+ЛКМ');
       }
       if(found){
         activeLayer=found.layer;renderLayers();
@@ -1316,10 +1420,10 @@
       if(!editable.length){notify('На кадре нет разблокированных объектов для размытия');return}
       blurStroke={points:[p]};render();return
     }
-    const freehandTool=['brush','pencil','eraser'].includes(tool);
+    const freehandTool=['brush','pencil','eraser'].includes(tool),rawStart={...p};
     p=snapPoint(p);drawing=true;start=p;const shapeType=freehandTool?'stroke':tool;
     const pointerPressure=$('pressure').checked&&e.pointerType!=='mouse'?e.pressure:1;
-    preview={id:crypto.randomUUID(),type:shapeType,isEraser:tool==='eraser'||undefined,x:p.x,y:p.y,x2:p.x,y2:p.y,points:[{...p,pressure:pointerPressure}],pressureEnabled:$('pressure').checked,stroke:tool==='eraser'?'#000000':strokeColor.value,fill:$('fillEnabled').checked?fillColor.value:'transparent',fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,strokeEnabled:true,width:freehandTool?Math.max(1,Math.min(80,Number($('brushSize').value)||8)):Number($('strokeWidth').value),opacity:Number($('opacity').value),dash:$('strokeStyle').value==='solid'?'solid':$('strokeStyle').value,shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};
+    preview={id:crypto.randomUUID(),type:shapeType,isEraser:tool==='eraser'||undefined,x:p.x,y:p.y,x2:p.x,y2:p.y,points:[{...p,pressure:pointerPressure}],rawPoints:freehandTool?[{...rawStart,pressure:pointerPressure}]:undefined,pressureEnabled:$('pressure').checked,stroke:tool==='eraser'?'#000000':strokeColor.value,fill:$('fillEnabled').checked?fillColor.value:'transparent',fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,strokeEnabled:true,width:freehandTool?Math.max(1,Math.min(80,Number($('brushSize').value)||8)):Number($('strokeWidth').value),opacity:Number($('opacity').value),dash:$('strokeStyle').value==='solid'?'solid':$('strokeStyle').value,shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};
     if(shapeType==='rect'||shapeType==='roundrect')preview.cornerRadius=shapeType==='roundrect'?18:0;
   });
   $('canvasStage').addEventListener('pointerdown',event=>{
@@ -1395,9 +1499,38 @@
       }
       moveLast=p;scheduleRender();return
     }
-    if(!drawing||!preview)return;const drawPoint=snapPoint(p);if(preview.type==='stroke'){const previous=preview.points[preview.points.length-1];const liveSmooth=settings.curve_smoothing_enabled&&!['off','manual'].includes(settings.curve_smoothing)&&!settings.grid_snap_enabled;const minDist=liveSmooth?Math.max(1.5,Math.min(4,(Number(settings.smoothing_jitter_threshold)||6)*.3)):0;if(Math.hypot(drawPoint.x-previous.x,drawPoint.y-previous.y)>minDist){const pr=$('pressure').checked&&e.pointerType!=='mouse'?e.pressure:1;if(liveSmooth&&preview.points.length>1){const alpha=.65;preview.points.push({x:previous.x+(drawPoint.x-previous.x)*alpha,y:previous.y+(drawPoint.y-previous.y)*alpha,pressure:pr})}else preview.points.push({...drawPoint,pressure:pr})}}else{let dx=drawPoint.x-start.x,dy=drawPoint.y-start.y;if(e.shiftKey&&['rect','roundrect','ellipse','triangle','polygon','star'].includes(preview.type)){const side=Math.max(Math.abs(dx),Math.abs(dy));dx=Math.sign(dx||1)*side;dy=Math.sign(dy||1)*side}else if(e.shiftKey&&preview.type==='line'){const angleIndex=Math.round(Math.atan2(dy,dx)/(Math.PI/4)),direction=(angleIndex%8+8)%8,angle=direction*(Math.PI/4),distance=Math.hypot(dx,dy);if(settings.grid_snap_enabled){if(direction%2===0){const step=Math.max(10,Number(settings.grid_size)||100),length=Math.round(distance/step)*step,vectors=[[1,0],[0,1],[-1,0],[0,-1]],[vx,vy]=vectors[(direction/2)%4];dx=vx*length;dy=vy*length}else{const step=Math.max(10,Number(settings.grid_size)||100),cells=Math.round(distance/(step*Math.SQRT2)),vectors=[[1,1],[-1,1],[-1,-1],[1,-1]],[vx,vy]=vectors[(direction-1)/2];dx=vx*cells*step;dy=vy*cells*step}}else{dx=Math.cos(angle)*distance;dy=Math.sin(angle)*distance}}preview.x2=start.x+dx;preview.y2=start.y+dy}scheduleRender();
+    if(!drawing||!preview)return;
+    const drawPoint=snapPoint(p);
+    if(preview.type==='stroke'){
+      const pr=$('pressure').checked&&e.pointerType!=='mouse'?e.pressure:1,rawPrevious=preview.rawPoints?.[preview.rawPoints.length-1];
+      if(rawPrevious&&Math.hypot(p.x-rawPrevious.x,p.y-rawPrevious.y)>=.5){
+        const rawPoint={...p,pressure:pr};
+        if(preview.rawPoints.length<8000)preview.rawPoints.push(rawPoint);
+        else preview.rawPoints[preview.rawPoints.length-1]=rawPoint
+      }
+      if(e.shiftKey&&!preview.isEraser){
+        const endpoint=constrainLineEndpoint(start,p);
+        preview.points=[{...preview.points[0]},{...endpoint,pressure:pr}];
+        preview.straightConstrained=true
+      }else{
+        preview.straightConstrained=false;
+        const previous=preview.points[preview.points.length-1],liveSmooth=settings.curve_smoothing_enabled&&!['off','manual'].includes(settings.curve_smoothing)&&!settings.grid_snap_enabled,minDist=liveSmooth?Math.max(1.5,Math.min(4,(Number(settings.smoothing_jitter_threshold)||6)*.3)):0;
+        if(Math.hypot(drawPoint.x-previous.x,drawPoint.y-previous.y)>minDist){
+          if(liveSmooth&&preview.points.length>1){const alpha=.65;preview.points.push({x:previous.x+(drawPoint.x-previous.x)*alpha,y:previous.y+(drawPoint.y-previous.y)*alpha,pressure:pr})}
+          else preview.points.push({...drawPoint,pressure:pr})
+        }
+      }
+    }else{
+      let dx=drawPoint.x-start.x,dy=drawPoint.y-start.y;
+      if(e.shiftKey&&['rect','roundrect','ellipse','triangle','polygon','star'].includes(preview.type)){const side=Math.max(Math.abs(dx),Math.abs(dy));dx=Math.sign(dx||1)*side;dy=Math.sign(dy||1)*side}
+      else if(e.shiftKey&&preview.type==='line'){
+        const endpoint=constrainLineEndpoint(start,p);dx=endpoint.x-start.x;dy=endpoint.y-start.y
+      }
+      preview.x2=start.x+dx;preview.y2=start.y+dy
+    }
+    scheduleRender();
   });
-  canvas.addEventListener('pointerup',()=>{
+  canvas.addEventListener('pointerup',e=>{
     if(blurStroke){
       const stroke=blurStroke;blurStroke=null;
       const radius=Math.max(1,Math.min(80,Number($('blurRadius').value)||8)),size=Math.max(1,Math.min(80,Number($('brushSize').value)||8));
@@ -1420,24 +1553,32 @@
     if(lassoSelection){
       const {points,mode}=lassoSelection;lassoSelection=null;
       if(points.length>=3){
-        const matches=currentObjects().filter(object=>lassoIntersectsObject(points,object)).map(object=>object.id);
-        if(mode==='replace')selectedIds=new Set(matches);
-        else if(mode==='add')matches.forEach(id=>selectedIds.add(id));
-        else if(mode==='subtract')matches.forEach(id=>selectedIds.delete(id));
-        else matches.forEach(id=>selectedIds.has(id)?selectedIds.delete(id):selectedIds.add(id));
-        selectedId=selectedIds.size?[...selectedIds].pop():null;
+        const matches=currentObjects().filter(object=>isSelectableObject(object)&&lassoIntersectsObject(points,object)).map(object=>object.id);
+        setSelectionOperation(matches,mode);
         materializeGeneratedSelection();
       }
       render();return
     }
     if(marquee){
-      const r=marquee,x1=Math.min(r.start.x,r.end.x),y1=Math.min(r.start.y,r.end.y),x2=Math.max(r.start.x,r.end.x),y2=Math.max(r.start.y,r.end.y);
-      selectedIds.clear();
-      if(x2-x1>3||y2-y1>3)currentObjects().forEach(o=>{const b=objectBounds(o);if(b.x+b.w>=x1&&b.x<=x2&&b.y+b.h>=y1&&b.y<=y2)selectedIds.add(o.id)});
-      selectedId=selectedIds.size?selectedIds.values().next().value:null;marquee=null;materializeGeneratedSelection();render();return;
+      const r=marquee,x1=Math.min(r.start.x,r.end.x),y1=Math.min(r.start.y,r.end.y),x2=Math.max(r.start.x,r.end.x),y2=Math.max(r.start.y,r.end.y),matches=[];
+      if(x2-x1>3||y2-y1>3)currentObjects().filter(isSelectableObject).forEach(o=>{const b=objectBounds(o);if(b.x+b.w>=x1&&b.x<=x2&&b.y+b.h>=y1&&b.y<=y2)matches.push(o.id)});
+      setSelectionOperation(matches,r.mode);marquee=null;materializeGeneratedSelection();render();return;
     }
     if(movingObject){movingObject=null;moveLast=null;if(movingDirty)finishChange();movingDirty=false;return}
-    if(!drawing||!preview)return;drawing=false;const isStroke=preview.type==='stroke';const committed=isStroke&&!preview.isEraser?snapStrokeToGrid(smoothStroke(preview)):preview;preview=null;
+    if(!drawing||!preview)return;drawing=false;
+    const isStroke=preview.type==='stroke';
+    if(isStroke&&!preview.isEraser&&(preview.straightConstrained||e.shiftKey)){
+      if(e.shiftKey){
+        const endpoint=constrainLineEndpoint(start,point(e)),lastPoint=preview.points[preview.points.length-1];
+        preview.points=[{...preview.points[0]},{...endpoint,pressure:lastPoint.pressure??1}]
+      }
+      preview.straightConstrained=true
+    }
+    const straightStroke=isStroke&&!preview.isEraser&&preview.straightConstrained?preview:null;
+    const diagonalStroke=!straightStroke&&isStroke&&!preview.isEraser?snapStraightDiagonalStroke(preview,preview.rawPoints):null;
+    let committed=straightStroke||diagonalStroke||(isStroke&&!preview.isEraser?snapStrokeToGrid(smoothStroke(preview)):preview);
+    if(committed.rawPoints||committed.straightConstrained){committed={...committed};delete committed.rawPoints;delete committed.straightConstrained}
+    preview=null;
     if(committed.isEraser){
       const eb=objectBounds(committed),pad=Math.max(4,(committed.width||8)/2);
       const hitsLayer=currentObjects().some(o=>o.layer===activeLayer&&!o.isEraser&&o.type!=='eraser'&&(()=>{const b=objectBounds(o);return !(b.x+b.w+pad<eb.x||b.x-pad>eb.x+eb.w||b.y+b.h+pad<eb.y||b.y-pad>eb.y+eb.h)})());
@@ -1551,7 +1692,39 @@
     }
     finishChange()
   }
-  function selectAll(){selectedIds=new Set(currentObjects().map(object=>object.id));selectedId=selectedIds.values().next().value||null;materializeGeneratedSelection();render()}
+  function isSelectableObject(object){
+    if(object.locked)return false;
+    const layer=layers.find(item=>item.id===object.layer);
+    return !layer||(layer.visible!==false&&!layer.locked)
+  }
+  function setSelectionOperation(ids,mode){
+    const matches=new Set(ids);
+    if(mode==='replace')selectedIds=matches;
+    else if(mode==='add')matches.forEach(id=>selectedIds.add(id));
+    else if(mode==='subtract')matches.forEach(id=>selectedIds.delete(id));
+    else if(mode==='toggle')matches.forEach(id=>selectedIds.has(id)?selectedIds.delete(id):selectedIds.add(id));
+    selectedId=selectedIds.has(selectedId)?selectedId:(selectedIds.size?[...selectedIds].pop():null)
+  }
+  function selectionOperationForEvent(event){
+    if(event.altKey)return 'subtract';
+    if(event.ctrlKey||event.metaKey)return 'toggle';
+    if(event.shiftKey)return 'add';
+    return selectionMode
+  }
+  function setSelectionMode(mode){
+    if(!['replace','add','subtract'].includes(mode))return;
+    selectionMode=mode;
+    document.querySelectorAll('[data-selection-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.selectionMode===mode)));
+    notify(`Режим выделения: ${{replace:'заменить',add:'добавить',subtract:'вычесть'}[mode]}`)
+  }
+  function selectAll(){selectedIds=new Set(currentObjects().filter(isSelectableObject).map(object=>object.id));selectedId=selectedIds.values().next().value||null;materializeGeneratedSelection();render()}
+  function invertSelection(){
+    const selectable=currentObjects().filter(isSelectableObject);
+    const previous=new Set(selectedIds);
+    selectedIds=new Set(selectable.filter(object=>!previous.has(object.id)).map(object=>object.id));
+    selectedId=selectedIds.values().next().value||null;
+    materializeGeneratedSelection();render();notify(`Выделение инвертировано: ${selectedIds.size} объект(а)`)
+  }
   function clearSelection(){selectedIds.clear();selectedId=null;render()}
   function deleteSelection(){const selection=currentSelection();if(!selection.length)return;const ids=new Set(selection.map(object=>object.id));snapshot();objects=objects.filter(object=>!ids.has(object.id));selectedIds.clear();selectedId=null;finishChange()}
   function cloneSelection(offset=18){const selection=currentSelection();if(!selection.length)return;const clones=selection.map(object=>{const clone=refreshObjectIds(JSON.parse(JSON.stringify(object)));setObjectLayerAndFrame(clone,activeLayer,currentFrame);translateObjectGeometry(clone,offset,offset);return clone});snapshot();objects.push(...clones);selectedIds=new Set(clones.map(object=>object.id));selectedId=clones[0].id;finishChange()}
@@ -1706,6 +1879,10 @@
       case'delete':deleteSelection();break;
       case'selectAll':selectAll();break;
       case'deselect':clearSelection();break;
+      case'selectionInvert':invertSelection();break;
+      case'selectionModeReplace':setSelectionMode('replace');break;
+      case'selectionModeAdd':setSelectionMode('add');break;
+      case'selectionModeSubtract':setSelectionMode('subtract');break;
       case'commandPalette':openCommandPalette();break;
       case'settings':$('settingsButton').click();break;
       case'help':showShortcutHelp();break;
@@ -1723,6 +1900,7 @@
       case'addKeyframe':$('addLayerKeyframe').click();break;
       case'addBlankKeyframe':$('addBlankKeyframe').click();break;
       case'clearLayerFrame':$('clearLayerFrame').click();break;
+      case'clearCanvasFrame':$('clearCanvasFrame').click();break;
       case'frameMarker':$('addFrameMarker').click();break;
       case'toggleLoop':$('loopEnabled').click();break;
       case'play':$('playButton').click();break;
@@ -2040,6 +2218,18 @@
     if(strokeWidthChanged)finishChange();else history.pop();
     strokeWidthEditing=false;strokeWidthChanged=false
   };
+  function stepStrokeWidth(amount){
+    const selection=editableSelection(selectionContents()),changes=selection.map(object=>({
+      object,
+      width:Math.max(0,Math.min(80,(Number(object.width)||0)+amount))
+    })).filter(change=>change.width!==(Number(change.object.width)||0));
+    if(!changes.length)return;
+    snapshot();
+    changes.forEach(({object,width})=>{object.width=width;if(width>0)object.strokeEnabled=true});
+    finishChange()
+  }
+  $('strokeWidthDown').onclick=()=>stepStrokeWidth(-1);
+  $('strokeWidthUp').onclick=()=>stepStrokeWidth(1);
   ['strokeWidth','strokeWidthContext'].forEach(id=>{
     const control=$(id);
     control.onfocus=beginStrokeWidthEdit;
@@ -2154,6 +2344,16 @@
     if(!layer||layer.locked){notify('Разблокируйте активный слой, чтобы очистить кадр');return}
     snapshot();objects=objects.filter(object=>object.layer!==activeLayer||object.frame!==currentFrame);
     setBlankKeyframe(activeLayer,currentFrame,false);selectedIds.clear();selectedId=null;finishChange()
+  };
+  $('clearCanvasFrame').onclick=()=>{
+    const frame=currentFrame;
+    if(!window.confirm(`Очистить кадр ${frame} на всех слоях, включая скрытые и заблокированные? Действие можно отменить через Ctrl+Z.`))return;
+    snapshot();
+    objects=objects.filter(object=>object.frame!==frame);
+    delete frameStates[frame];
+    layers.forEach(layer=>setBlankKeyframe(layer.id,frame,true));
+    selectedIds.clear();selectedId=null;finishChange();
+    notify(`Кадр ${frame} очищен на всех слоях`)
   };
   $('addFrame').onclick=()=>{if(frameCount>=5000){notify('Достигнут предел таймлайна (5000 кадров)');return}snapshot();const sourceFrame=currentFrame,targetFrame=frameCount+1,prev=frameStates[sourceFrame]||objects.filter(o=>o.frame===sourceFrame);frameCount=targetFrame;currentFrame=targetFrame;objects=objects.filter(o=>o.frame!==targetFrame).concat(prev.map(object=>cloneObjectToFrame(object,targetFrame)));copyBlankKeyframes(sourceFrame,targetFrame);finishChange()};
   $('copyFrame').onclick=()=>{const next=currentFrame+1;if(next>5000){notify('Достигнут предел таймлайна (5000 кадров)');return}snapshot();frameCount=Math.max(frameCount,next);const sourceFrame=currentFrame,base=objects.filter(o=>o.frame===sourceFrame);objects=objects.filter(o=>o.frame!==next).concat(base.map(object=>cloneObjectToFrame(object,next)));copyBlankKeyframes(sourceFrame,next);currentFrame=next;markLearningComplete('Скопировать кадр');finishChange()};
@@ -2886,11 +3086,60 @@
       notify(enabled?`Провайдер ${AI_PROVIDER_NAMES[mode]} сохранён`:`Выбрана ${AI_PROVIDER_NAMES[mode]} 0.1.0.1`);
     }catch(error){notify(error.message)}
   };
-  $('saveSelection').onclick=()=>notify('Сохранение выделения в альфа-канал пока не реализовано');
-  $('invertSelection').onclick=()=>notify('Инверсия выделения пока не реализована');
+  function renderSelectionChannels(){
+    const select=$('selectionChannel');
+    if(!select)return;
+    const selected=select.value,channels=normalizeSelectionChannels(settings.selection_channels);
+    settings.selection_channels=channels;
+    select.replaceChildren();
+    const placeholder=document.createElement('option');placeholder.value='';
+    const names=Object.keys(channels).sort((a,b)=>a.localeCompare(b));
+    placeholder.textContent=names.length?'Выберите сохранённое выделение':'Нет сохранённых выделений';
+    select.appendChild(placeholder);
+    names.forEach(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;select.appendChild(option)});
+    if(names.includes(selected))select.value=selected;
+    $('deleteSelectionChannel').disabled=!names.length
+  }
+  function saveSelectionChannel(){
+    const name=$('selectionChannelName').value.trim(),selectableIds=new Set(currentObjects().filter(isSelectableObject).map(object=>object.id));
+    const selection=currentSelection().filter(object=>selectableIds.has(object.id));
+    if(!name){notify('Введите имя для сохранённого выделения');$('selectionChannelName').focus();return}
+    if(name.length>80){notify('Имя выделения не должно превышать 80 символов');return}
+    if(!selection.length){notify('Сначала выделите доступные объекты на текущем кадре');return}
+    const channels=normalizeSelectionChannels(settings.selection_channels),previous=channels[name]||[];
+    if(Object.prototype.hasOwnProperty.call(channels,name)&&!window.confirm(`Заменить сохранённое выделение «${name}»?`))return;
+    const total=Object.values(channels).reduce((sum,ids)=>sum+ids.length,0)-previous.length+selection.length;
+    if(!Object.prototype.hasOwnProperty.call(channels,name)&&Object.keys(channels).length>=100){notify('Достигнут лимит в 100 сохранённых выделений');return}
+    if(selection.length>10000||total>50000){notify('Выделение превышает лимит хранения каналов');return}
+    channels[name]=[...new Set(selection.map(object=>object.id))];
+    settings.selection_channels=channels;
+    save();renderSelectionChannels();$('selectionChannel').value=name;
+    notify(`Сохранено выделение «${name}»: ${selection.length} объект(а)`)
+  }
+  function loadSelectionChannel(){
+    const name=$('selectionChannel').value,ids=settings.selection_channels?.[name];
+    if(!name||!Array.isArray(ids)){notify('Выберите сохранённое выделение');return}
+    const available=new Map(currentObjects().filter(isSelectableObject).map(object=>[object.id,object]));
+    const matches=ids.filter(id=>available.has(id));
+    if(!matches.length){notify('В сохранённом выделении нет доступных объектов на текущем кадре');return}
+    setSelectionOperation(matches,'replace');
+    materializeGeneratedSelection();render();
+    if(matches.length<ids.length)notify(`Загружено ${matches.length} из ${ids.length}; остальные объекты находятся на другом кадре или заблокированы`)
+  }
+  function deleteSelectionChannel(){
+    const name=$('selectionChannel').value;
+    if(!name||!Object.prototype.hasOwnProperty.call(settings.selection_channels||{},name)){notify('Выберите сохранённое выделение');return}
+    if(!window.confirm(`Удалить сохранённое выделение «${name}»?`))return;
+    const channels={...settings.selection_channels};delete channels[name];settings.selection_channels=channels;
+    save();renderSelectionChannels();notify(`Выделение «${name}» удалено`)
+  }
+  document.querySelectorAll('[data-selection-mode]').forEach(button=>button.onclick=()=>setSelectionMode(button.dataset.selectionMode));
+  $('saveSelection').onclick=saveSelectionChannel;
+  $('loadSelection').onclick=loadSelectionChannel;
+  $('deleteSelectionChannel').onclick=deleteSelectionChannel;
+  $('invertSelection').onclick=invertSelection;
   $('newScene').onclick=()=>notify('Сцены и переходы между ними пока не реализованы');
   $('groupLayers').onclick=()=>notify('Группы слоёв пока не реализованы');$('addMask').onclick=()=>notify('Маски слоёв пока не реализованы');
-  document.querySelectorAll('.selection-actions button').forEach(button=>button.onclick=()=>notify('Расширенные режимы выделения пока не реализованы'));
   function libraryObjects(asset){
     if(Array.isArray(asset?.objects))return asset.objects.filter(object=>object&&typeof object==='object');
     return asset&&typeof asset.type==='string'?[asset]:[];
@@ -3031,7 +3280,7 @@
     if(!list)return;
     const steps=[
       'Выбрать инструмент','Нарисовать фигуру','Скопировать кадр','Изменить заливку','Изменить прозрачность','Размыть объект','Попробовать Ctrl+ЛКМ',
-      'Стереть ластиком','Залить фигуру','Провести линию','Создать эллипс','Создать многоугольник или звезду','Добавить текст','Выделить лассо','Взять цвет пипеткой','Настроить градиент','Добавить тень','Скруглить углы','Создать слой','Сгруппировать объекты','Сохранить деталь в библиотеку','Отменить действие','Включить сетку','Изменить масштаб','Добавить кадр','Создать ключевой кадр','Запустить motion tween','Включить onion skin','Запустить предпросмотр','Экспортировать PNG','Открыть настройки','Открыть ИИ-ассистента','Открыть сообщество','Создать аккаунт или войти'
+      'Стереть ластиком','Залить фигуру','Провести линию','Создать эллипс','Создать многоугольник или звезду','Добавить текст','Выделить лассо','Взять цвет пипеткой','Настроить градиент','Добавить тень','Скруглить углы','Создать слой','Сгруппировать объекты','Сохранить деталь в библиотеку','Отменить действие','Включить сетку','Изменить масштаб','Добавить кадр','Создать ключевой кадр','Запустить motion tween','Включить onion skin','Запустить предпросмотр','Экспортировать PNG','Открыть настройки','Открыть ИИ-ассистента','Открыть сообщество','Создать аккаунт или войти','Пройти приветственный гайд'
     ];
     list.replaceChildren();
     const progress=JSON.parse(localStorage.getItem('floxzert-learning')||'{}');
@@ -3045,11 +3294,220 @@
       const input=document.createElement('input');
       input.type='checkbox';
       input.checked=Boolean(progress[step]);
-      input.onchange=()=>{progress[step]=input.checked;localStorage.setItem('floxzert-learning',JSON.stringify(progress));renderLearning()};
+      input.onchange=()=>{progress[step]=input.checked;localStorage.setItem('floxzert-learning',JSON.stringify(progress));renderLearning();queueCloudSyncState()};
       const text=document.createElement('span');
       text.textContent=step;
       row.append(input,text);
       list.appendChild(row);
+    }
+  }
+  let cloudSyncTimer=null,cloudSyncLoaded=false;
+  function cloudSyncStatePayload(){
+    const learning=JSON.parse(localStorage.getItem('floxzert-learning')||'{}');
+    const challenges=JSON.parse(localStorage.getItem('floxzert-learning-challenges')||'{}');
+    const tutorials=JSON.parse(localStorage.getItem('floxzert-tutorial-progress')||'{}');
+    const onboarding=JSON.parse(localStorage.getItem('floxzert-onboarding-progress')||'{}');
+    const profile=JSON.parse(localStorage.getItem('floxzert-account')||'null')||{};
+    const settingsState={
+      theme:settings.theme,
+      custom_theme:settings.customTheme||{},
+      language:profile.language||'ru',
+      timezone:profile.timezone||''
+    };
+    return {learning,challenges,tutorials,onboarding,profile,settings:settingsState};
+  }
+  async function loadCloudSyncState(){
+    if(!cloudApiBase||!localStorage.getItem('floxzert-cloud-token'))return;
+    try{
+      const response=await fetch('/api/sync-state');
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      const state=result.state||{};
+      if(state.learning&&typeof state.learning==='object'){
+        const local=JSON.parse(localStorage.getItem('floxzert-learning')||'{}');
+        const merged={...state.learning,...local};
+        localStorage.setItem('floxzert-learning',JSON.stringify(merged));
+      }
+      if(state.challenges&&typeof state.challenges==='object'){
+        const local=JSON.parse(localStorage.getItem('floxzert-learning-challenges')||'{}');
+        const merged={...state.challenges,...local};
+        localStorage.setItem('floxzert-learning-challenges',JSON.stringify(merged));
+      }
+      if(state.tutorials&&typeof state.tutorials==='object'){
+        const local=JSON.parse(localStorage.getItem('floxzert-tutorial-progress')||'{}');
+        const merged={...state.tutorials,...local};
+        localStorage.setItem('floxzert-tutorial-progress',JSON.stringify(merged));
+      }
+      if(state.onboarding&&typeof state.onboarding==='object'){
+        const local=JSON.parse(localStorage.getItem('floxzert-onboarding-progress')||'{}');
+        if(!local.completed)localStorage.setItem('floxzert-onboarding-progress',JSON.stringify(state.onboarding));
+      }
+      if(state.profile&&typeof state.profile==='object'){
+        const local=JSON.parse(localStorage.getItem('floxzert-account')||'null')||{};
+        const merged={...state.profile,...local};
+        localStorage.setItem('floxzert-account',JSON.stringify(merged));
+        if($('accountLanguage'))$('accountLanguage').value=merged.language||'ru';
+        if($('accountTimezone'))$('accountTimezone').value=merged.timezone||$('accountTimezone').value;
+      }
+      cloudSyncLoaded=true;
+      syncAccountOverview();
+      renderLearning();
+      renderLearningResources();
+    }catch(error){console.warn('Could not load cloud sync state',error)}
+  }
+  function queueCloudSyncState(){
+    if(!cloudApiBase||!localStorage.getItem('floxzert-cloud-token'))return;
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer=setTimeout(async()=>{
+      try{
+        await fetch('/api/sync-state',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({state:cloudSyncStatePayload()})
+        });
+      }catch(error){console.warn('Could not save cloud sync state',error)}
+    },400);
+  }
+  const LEARNING_TEMPLATES=[
+    {id:'blank',name:'Пустой проект',description:'Чистый холст для свободного рисования.',kind:'blank'},
+    {id:'character',name:'Карточка персонажа',description:'Простая заготовка с фоном, силуэтом и двумя акцентными фигурами.',kind:'character'},
+    {id:'poster',name:'Мини-постер',description:'Фон, рамка, заголовок и декоративные элементы.',kind:'poster'},
+    {id:'icon',name:'Набор иконок',description:'Квадратная сетка для тренировки повторяющихся геометрических фигур.',kind:'icon'}
+  ];
+  const LEARNING_CHALLENGES=[
+    {id:'shape-triangle',name:'Три геометрии',description:'Нарисуйте треугольник, эллипс и прямоугольник.'},
+    {id:'copy-frame',name:'Два кадра движения',description:'Скопируйте кадр и сдвиньте фигуру на следующий кадр.'},
+    {id:'fill-opacity',name:'Цвет и прозрачность',description:'Выберите фигуру, измените заливку и установите прозрачность.'}
+  ];
+  const OFFICIAL_TUTORIALS=[
+    {id:'drawing-basics',title:'Базовое рисование',text:'Выберите кисть и проведите штрих. Затем выберите ластик и удалите лишнее.'},
+    {id:'copy-frame',title:'Копирование кадра',text:'Нарисуйте форму в первом кадре, нажмите копирование кадра и сдвиньте объект во втором.'},
+    {id:'fill-opacity',title:'Заливка и прозрачность',text:'Выберите фигуру, включите заливку, задайте цвет и настройте непрозрачность.'},
+    {id:'blur-multiselect',title:'Размытие и Ctrl+ЛКМ',text:'Выберите несколько объектов Ctrl+ЛКМ и примените размытие к выделению.'}
+  ];
+  function createLearningTemplate(kind){
+    const base={
+      schema_version:1,format:'FLOSK',format_version:1,name:'Новый проект',
+      width:1920,height:1200,fps:12,background:'#fbfaf7',
+      objects:[],layers:[
+        {id:'layer-1',name:'Эскиз',visible:true,locked:false,opacity:100},
+        {id:'layer-2',name:'Персонаж',visible:true,locked:false,opacity:100},
+        {id:'layer-3',name:'Фон',visible:true,locked:false,opacity:100}
+      ],assets:[],frame_count:12,frame_states:{},settings:{...settings,features:{}}
+    };
+    const rect=(id,x,y,x2,y2,fill,stroke='#20202a',layer='layer-3')=>({
+      id,type:'rect',x,y,x2,y2,frame:1,layer,fill,stroke,stroke_width:3,opacity:100,rotation:0,locked:false
+    });
+    const ellipse=(id,x,y,x2,y2,fill,stroke='#20202a',layer='layer-2')=>({
+      id,type:'ellipse',x,y,x2,y2,frame:1,layer,fill,stroke,stroke_width:3,opacity:100,rotation:0,locked:false
+    });
+    const text=(id,x,y,value,color='#20202a')=>({
+      id,type:'text',x,y,x2:x+680,y2:y+120,frame:1,layer:'layer-1',text:value,
+      font:'Manrope',font_size:72,color,fill:'',stroke:'',stroke_width:0,opacity:100,rotation:0,locked:false
+    });
+    if(kind==='character'){
+      base.name='Карточка персонажа';
+      base.objects=[rect('character-bg',130,90,1790,1110,'#e8f1fa'),ellipse('character-head',680,220,1240,780,'#f0a36b'),rect('character-body',760,760,1160,1040,'#3897f0'),text('character-label',590,980,'Персонаж','#20202a')];
+    }else if(kind==='poster'){
+      base.name='Мини-постер';
+      base.objects=[rect('poster-bg',90,70,1830,1130,'#172033'),rect('poster-frame',180,160,1740,1040,'#172033','#f0a36b','layer-1'),text('poster-title',320,330,'МОЯ ИСТОРИЯ','#f7f3ea'),rect('poster-accent',330,520,920,760,'#e05d8a','#e05d8a','layer-2')];
+      base.background='#172033';
+    }else if(kind==='icon'){
+      base.name='Набор иконок';
+      base.objects=[];
+      for(let row=0;row<3;row++){
+        for(let col=0;col<4;col++){
+          const x=220+col*390,y=170+row*300;
+          base.objects.push(rect(`icon-${row}-${col}`,x,y,x+260,y+220,(col+row)%2?'#3897f0':'#f0a36b','#20202a','layer-2'));
+          base.objects.push(ellipse(`icon-dot-${row}-${col}`,x+80,y+55,x+180,y+155,(col+row)%2?'#f0a36b':'#3897f0','#20202a','layer-1'));
+        }
+      }
+    }else base.name='Пустой проект';
+    return base;
+  }
+  function loadLearningTemplate(templateId){
+    const template=LEARNING_TEMPLATES.find(item=>item.id===templateId);
+    if(!template)return;
+    snapshot();
+    applyProjectData(createLearningTemplate(template.kind));
+    projectDirty=true;
+    save();
+    renderLayers();renderTimeline();render();
+    markLearningComplete(`Шаблон «${template.name}»`);
+    $('settingsModal').classList.add('hidden');
+    notify(`Шаблон «${template.name}» открыт`);
+  }
+  function renderLearningResources(){
+    const templates=$('learningTemplates'),challenges=$('learningChallenges');
+    const tutorials=$('learningTutorials'),community=$('learningCommunity');
+    if(templates){
+      templates.replaceChildren();
+      for(const template of LEARNING_TEMPLATES){
+        const card=document.createElement('div');card.className='learning-template-card';
+        const title=document.createElement('b');title.textContent=template.name;
+        const description=document.createElement('small');description.textContent=template.description;
+        const button=document.createElement('button');button.type='button';button.textContent='Открыть шаблон';
+        button.onclick=()=>loadLearningTemplate(template.id);
+        card.append(title,description,button);templates.appendChild(card);
+      }
+    }
+    if(challenges){
+      challenges.replaceChildren();
+      const progress=JSON.parse(localStorage.getItem('floxzert-learning-challenges')||'{}');
+      for(const challenge of LEARNING_CHALLENGES){
+        const card=document.createElement('div');card.className='learning-template-card'+(progress[challenge.id]?' completed':'');
+        const title=document.createElement('b');title.textContent=challenge.name;
+        const description=document.createElement('small');description.textContent=challenge.description;
+        const button=document.createElement('button');button.type='button';button.textContent=progress[challenge.id]?'Выполнено':'Отметить выполненным';
+        button.onclick=()=>{
+          progress[challenge.id]=!progress[challenge.id];
+          localStorage.setItem('floxzert-learning-challenges',JSON.stringify(progress));
+          queueCloudSyncState();
+          renderLearningResources();
+        };
+        card.append(title,description,button);challenges.appendChild(card);
+      }
+    }
+    if(tutorials){
+      tutorials.replaceChildren();
+      const progress=JSON.parse(localStorage.getItem('floxzert-tutorial-progress')||'{}');
+      for(const tutorial of OFFICIAL_TUTORIALS){
+        const card=document.createElement('div');card.className='learning-template-card'+(progress[tutorial.id]?' completed':'');
+        const title=document.createElement('b');title.textContent=tutorial.title;
+        const text=document.createElement('small');text.textContent=tutorial.text;
+        const button=document.createElement('button');button.type='button';button.textContent=progress[tutorial.id]?'Урок пройден':'Пройти урок';
+        button.onclick=()=>{
+          progress[tutorial.id]=true;
+          localStorage.setItem('floxzert-tutorial-progress',JSON.stringify(progress));
+          markLearningComplete(`Урок: ${tutorial.title}`);
+          queueCloudSyncState();
+          renderLearningResources();
+        };
+        card.append(title,text,button);tutorials.appendChild(card);
+      }
+    }
+    if(community){
+      community.replaceChildren();
+      const forumCard=document.createElement('div');forumCard.className='learning-template-card';
+      const forumTitle=document.createElement('b');forumTitle.textContent='Форум сообщества';
+      const forumText=document.createElement('small');forumText.textContent='Друзья, проекты и тулбокс доступны в разделе совместной работы.';
+      const forumButton=document.createElement('button');forumButton.type='button';forumButton.textContent='Открыть сообщество';
+      forumButton.onclick=()=>openSocial('friends');
+      forumCard.append(forumTitle,forumText,forumButton);
+      const certificateCard=document.createElement('div');certificateCard.className='learning-template-card';
+      const certificateTitle=document.createElement('b');certificateTitle.textContent='Сертификация';
+      const challengeProgress=JSON.parse(localStorage.getItem('floxzert-learning-challenges')||'{}');
+      const tutorialProgress=JSON.parse(localStorage.getItem('floxzert-tutorial-progress')||'{}');
+      const challengeCount=LEARNING_CHALLENGES.filter(item=>challengeProgress[item.id]).length;
+      const tutorialCount=OFFICIAL_TUTORIALS.filter(item=>tutorialProgress[item.id]).length;
+      const certificateText=document.createElement('small');
+      certificateText.textContent=`Прогресс: ${tutorialCount}/${OFFICIAL_TUTORIALS.length} уроков, ${challengeCount}/${LEARNING_CHALLENGES.length} челленджей. Сертификат выдаётся только после серверной проверки работы.`;
+      const certificateButton=document.createElement('button');certificateButton.type='button';certificateButton.textContent='Проверить готовность';
+      certificateButton.onclick=()=>{
+        const ready=tutorialCount===OFFICIAL_TUTORIALS.length&&challengeCount===LEARNING_CHALLENGES.length;
+        notify(ready?'Работа готова к серверной проверке':'Ещё не выполнены все обязательные уроки и челленджи');
+      };
+      certificateCard.append(certificateTitle,certificateText,certificateButton);
+      community.append(forumCard,certificateCard);
     }
   }
   function markLearningComplete(step){
@@ -3058,6 +3516,7 @@
       progress[step]=true;
       localStorage.setItem('floxzert-learning',JSON.stringify(progress));
       renderLearning();
+      queueCloudSyncState();
     }catch(error){console.warn('Could not update learning progress',error)}
   }
   if($('featureSearch'))$('featureSearch').oninput=renderFeatureCatalog;
@@ -3078,7 +3537,12 @@
     const bytes=new Uint8Array(bits);
     return {algorithm:'PBKDF2-SHA256',iterations:120000,salt:Array.from(salt),hash:Array.from(bytes)};
   }
-  let accountMode='register',captchaToken='',captchaWidgetId=null;
+  let accountMode='register',captchaToken='',captchaWidgetId=null,activePasswordResetToken='',activeTotpChallenge='';
+  function syncTotpButtons(enabled=false){
+    const loggedIn=Boolean(localStorage.getItem('floxzert-cloud-token'));
+    $('enableTotp').classList.toggle('hidden',!loggedIn||enabled);
+    $('disableTotp').classList.toggle('hidden',!loggedIn||!enabled);
+  }
   function setAccountMode(mode){
     accountMode=mode;
     const cloudEnabled=Boolean(cloudApiBase),registering=mode==='register';
@@ -3093,7 +3557,12 @@
     $('accountPlanField').classList.toggle('hidden',cloudEnabled);
     $('accountCaptcha').classList.toggle('hidden',!cloudEnabled||desktopLocalAI||!turnstileSiteKey||!registering);
     $('accountModeToggle').classList.toggle('hidden',!cloudEnabled);
+    $('accountMagicLinkRequest').classList.toggle('hidden',!cloudEnabled||registering);
+    $('accountEmailVerificationResend').classList.toggle('hidden',!cloudEnabled||registering);
+    $('accountPasswordResetRequest').classList.toggle('hidden',!cloudEnabled||registering);
+    $('accountSsoContinue').classList.toggle('hidden',!cloudEnabled||registering);
     $('accountLogout').classList.toggle('hidden',!cloudEnabled||!localStorage.getItem('floxzert-cloud-token'));
+    $('saveCloudProfile').classList.toggle('hidden',!cloudEnabled||registering||!localStorage.getItem('floxzert-cloud-token'));
     $('accountSubmit').textContent=cloudEnabled?(registering?'Создать аккаунт':'Войти'):'Сохранить локальный профиль';
     $('accountModeToggle').textContent=registering?'Уже есть аккаунт? Войти':'Нет аккаунта? Зарегистрироваться';
     $('accountPassword').autocomplete=cloudEnabled&&!registering?'current-password':'new-password';
@@ -3102,6 +3571,7 @@
       window.turnstile.reset(captchaWidgetId);
     }
     if(cloudEnabled&&registering&&!desktopLocalAI)initializeAccountCaptcha();
+    if(cloudEnabled)syncTotpButtons(Boolean(JSON.parse(localStorage.getItem('floxzert-account')||'null')?.totp_enabled));
   }
   function initializeAccountCaptcha(){
     if(!cloudApiBase||desktopLocalAI||!turnstileSiteKey||accountMode!=='register')return;
@@ -3142,7 +3612,33 @@
       })
     });
     const result=await response.json();
-    if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+    if(!response.ok){
+      if(result.code==='email_not_verified'||result.code==='verification_email_failed'){
+        $('accountEmail').value=email;
+        $('accountPassword').value='';$('accountPasswordConfirm').value='';
+        setAccountMode('login');
+        $('accountStatus').textContent=result.error||'Подтвердите адрес электронной почты, прежде чем войти.';
+        return;
+      }
+      throw new Error(result.error||`HTTP ${response.status}`);
+    }
+    if(response.status===202&&result.totp_required){
+      activeTotpChallenge=result.challenge||'';
+      $('accountForm').classList.add('hidden');
+      $('accountProviderGrid').classList.add('hidden');
+      $('totpChallengePanel').classList.remove('hidden');
+      $('totpChallengeStatus').textContent='Введите код из приложения-аутентификатора.';
+      $('totpChallengeCode').value='';
+      $('totpChallengeCode').focus();
+      return;
+    }
+    if(registering&&result.email_verification_required){
+      $('accountEmail').value=email;
+      $('accountPassword').value='';$('accountPasswordConfirm').value='';
+      setAccountMode('login');
+      $('accountStatus').textContent='Аккаунт создан. Проверьте почту и перейдите по ссылке подтверждения, затем войдите.';
+      return;
+    }
     if(typeof result.token!=='string'||!result.user?.email)throw new Error('Сервер вернул неполные данные аккаунта');
     localStorage.setItem('floxzert-cloud-token',result.token);
     const profile={
@@ -3152,6 +3648,10 @@
       plan:result.user.plan||'free',consent:true
     };
     localStorage.setItem('floxzert-account',JSON.stringify(profile));
+    syncAccountOverview(profile);
+    cloudSyncLoaded=true;
+    queueCloudSyncState();
+    syncTotpButtons(profile.totp_enabled);
     localStorage.setItem('floxzert-guest','false');
     enterAccount();
     $('accountName').value=profile.name;
@@ -3194,6 +3694,7 @@
       credential
     };
     localStorage.setItem('floxzert-account',JSON.stringify(profile));
+    syncAccountOverview(profile);
     localStorage.setItem('floxzert-guest','false');
     enterAccount();
     updateAiAccess();
@@ -3215,6 +3716,227 @@
     }
   };
   $('accountModeToggle').onclick=()=>setAccountMode(accountMode==='register'?'login':'register');
+  $('saveCloudProfile').onclick=async()=>{
+    if(!cloudApiBase||!localStorage.getItem('floxzert-cloud-token'))return;
+    const button=$('saveCloudProfile');button.disabled=true;
+    try{
+      if($('accountConsent').checked){
+        await fetch('/api/auth/consent',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({terms:true,privacy:true})
+        });
+      }
+      const response=await fetch('/api/auth/profile',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          name:$('accountName').value.trim(),
+          avatar:localStorage.getItem('floxzert-account-avatar')||'',
+          language:$('accountLanguage').value,
+          timezone:$('accountTimezone').value
+        })
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      const previous=JSON.parse(localStorage.getItem('floxzert-account')||'null')||{};
+      const profile={...previous,...result.user};
+      localStorage.setItem('floxzert-account',JSON.stringify(profile));
+      syncAccountOverview(profile);
+      queueCloudSyncState();
+      $('accountStatus').textContent='Профиль сохранён и синхронизирован.';
+      notify('Профиль сохранён');
+    }catch(error){
+      $('accountStatus').textContent=error.message||'Не удалось сохранить профиль.';
+      console.error('Cloud profile save failed',error);
+    }finally{button.disabled=false}
+  };
+  $('accountSsoContinue').onclick=async()=>{
+    const email=$('accountEmail').value.trim();
+    if(!cloudApiBase||!email){$('accountStatus').textContent='Укажите рабочий email для поиска корпоративного SSO.';return}
+    try{
+      const response=await fetch('/api/auth/sso/discover',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      if(!result.sso){$('accountStatus').textContent='Для этого домена корпоративный SSO не настроен.';return}
+      $('accountStatus').textContent=`Организация «${result.organization.name}» использует OIDC SSO. Авторизация через провайдера ещё не активирована.`;
+    }catch(error){
+      $('accountStatus').textContent=error.message||'Не удалось проверить корпоративный вход.';
+    }
+  };
+  $('accountMagicLinkRequest').onclick=async()=>{
+    const email=$('accountEmail').value.trim(),button=$('accountMagicLinkRequest');
+    if(!cloudApiBase){$('accountStatus').textContent='Вход по ссылке недоступен без облачного API.';return}
+    if(!$('accountEmail').checkValidity()){$('accountEmail').reportValidity();return}
+    const state=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+    if(desktopLocalAI)localStorage.setItem('floxzert-magic-state',state);
+    button.disabled=true;
+    $('accountStatus').textContent='Запрашиваем ссылку для входа…';
+    try{
+      const response=await fetch('/api/auth/magic-link/request',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,state})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      $('accountStatus').textContent=result.message||'Если подтверждённый аккаунт существует, ссылка для входа отправлена.';
+    }catch(error){
+      if(desktopLocalAI)localStorage.removeItem('floxzert-magic-state');
+      $('accountStatus').textContent=error.message||'Не удалось запросить ссылку для входа.';
+      console.error('Magic-link request failed',error);
+    }finally{button.disabled=false}
+  };
+  $('accountEmailVerificationResend').onclick=async()=>{
+    const email=$('accountEmail').value.trim(),button=$('accountEmailVerificationResend');
+    if(!cloudApiBase){$('accountStatus').textContent='Подтверждение email недоступно без облачного API.';return}
+    if(!$('accountEmail').checkValidity()){$('accountEmail').reportValidity();return}
+    button.disabled=true;
+    $('accountStatus').textContent='Отправляем письмо подтверждения…';
+    try{
+      const response=await fetch('/api/auth/email-verification/resend',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      $('accountStatus').textContent=result.message||'Если аккаунт существует и не подтверждён, письмо отправлено.';
+    }catch(error){
+      $('accountStatus').textContent=error.message||'Не удалось отправить письмо подтверждения.';
+      console.error('Email verification resend failed',error);
+    }finally{button.disabled=false}
+  };
+  $('accountPasswordResetRequest').onclick=async()=>{
+    const email=$('accountEmail').value.trim(),button=$('accountPasswordResetRequest');
+    if(!cloudApiBase){$('accountStatus').textContent='Сброс пароля недоступен без облачного API.';return}
+    if(!$('accountEmail').checkValidity()){$('accountEmail').reportValidity();return}
+    button.disabled=true;
+    $('accountStatus').textContent='Отправляем ссылку для сброса пароля…';
+    try{
+      const response=await fetch('/api/auth/password-reset/request',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      $('accountStatus').textContent=result.message||'Если аккаунт существует, письмо со ссылкой отправлено.';
+    }catch(error){
+      $('accountStatus').textContent=error.message||'Не удалось запросить сброс пароля.';
+      console.error('Password reset request failed',error);
+    }finally{button.disabled=false}
+  };
+  $('confirmPasswordReset').onclick=async()=>{
+    const password=$('resetPassword').value,confirmation=$('resetPasswordConfirm').value,button=$('confirmPasswordReset');
+    if(password.length<10||password.length>128){$('passwordResetStatus').textContent='Пароль должен содержать от 10 до 128 символов';return}
+    if(password!==confirmation){$('passwordResetStatus').textContent='Пароли не совпадают';return}
+    if(!activePasswordResetToken){$('passwordResetStatus').textContent='Ссылка сброса отсутствует или истекла';return}
+    button.disabled=true;$('passwordResetStatus').textContent='Сохраняем новый пароль…';
+    try{
+      const response=await fetch('/api/auth/password-reset/confirm',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({token:activePasswordResetToken,password})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      activePasswordResetToken='';$('resetPassword').value='';$('resetPasswordConfirm').value='';
+      $('passwordResetPanel').classList.add('hidden');$('accountForm').classList.remove('hidden');$('accountProviderGrid').classList.remove('hidden');
+      setAccountMode('login');$('accountStatus').textContent='Пароль изменён. Теперь войдите с новым паролем.';
+    }catch(error){
+      $('passwordResetStatus').textContent=error.message||'Не удалось изменить пароль.';
+      console.error('Password reset confirmation failed',error);
+    }finally{button.disabled=false}
+  };
+  $('cancelPasswordReset').onclick=()=>{
+    activePasswordResetToken='';$('passwordResetPanel').classList.add('hidden');
+    $('accountForm').classList.remove('hidden');$('accountProviderGrid').classList.remove('hidden');
+    $('passwordResetStatus').textContent='';setAccountMode('login')
+  };
+  $('confirmTotpLogin').onclick=async()=>{
+    const code=$('totpChallengeCode').value.trim(),button=$('confirmTotpLogin');
+    if(!activeTotpChallenge||!code){$('totpChallengeStatus').textContent='Введите код подтверждения';return}
+    button.disabled=true;$('totpChallengeStatus').textContent='Проверяем код…';
+    try{
+      const response=await fetch('/api/auth/2fa/confirm-login',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({challenge:activeTotpChallenge,code})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      activeTotpChallenge='';
+      await completeMagicLogin(result);
+      $('totpChallengePanel').classList.add('hidden');
+      $('accountForm').classList.remove('hidden');
+      $('accountProviderGrid').classList.remove('hidden');
+    }catch(error){
+      $('totpChallengeStatus').textContent=error.message||'Код 2FA недействителен.';
+      console.error('Two-factor login failed',error);
+    }finally{button.disabled=false}
+  };
+  $('cancelTotpLogin').onclick=()=>{
+    activeTotpChallenge='';
+    $('totpChallengePanel').classList.add('hidden');
+    $('totpChallengeCode').value='';
+    $('accountForm').classList.remove('hidden');
+    $('accountProviderGrid').classList.remove('hidden');
+    setAccountMode('login');
+  };
+  $('enableTotp').onclick=async()=>{
+    if(!cloudApiBase||!localStorage.getItem('floxzert-cloud-token')){$('accountStatus').textContent='Для настройки 2FA войдите в облачный аккаунт.';return}
+    const button=$('enableTotp');button.disabled=true;
+    try{
+      const response=await fetch('/api/auth/2fa/setup',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:'{}'
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      $('totpSetupSecret').value=result.secret||'';
+      $('totpBackupCodes').value=(result.backup_codes||[]).join('\n');
+      $('totpSetupPanel').classList.remove('hidden');
+      $('totpSetupStatus').textContent='Введите код приложения для подтверждения настройки.';
+      $('totpSetupCode').value='';
+    }catch(error){
+      $('totpSetupStatus').textContent=error.message||'Не удалось создать настройку 2FA.';
+      $('totpSetupPanel').classList.remove('hidden');
+      console.error('TOTP setup failed',error);
+    }finally{button.disabled=false}
+  };
+  $('copyTotpSecret').onclick=async()=>{
+    try{await navigator.clipboard.writeText($('totpSetupSecret').value);$('totpSetupStatus').textContent='Секрет скопирован.'}
+    catch(error){$('totpSetupStatus').textContent='Не удалось скопировать секрет.'}
+  };
+  $('confirmTotpSetup').onclick=async()=>{
+    const code=$('totpSetupCode').value.trim(),button=$('confirmTotpSetup');
+    if(!/^\d{6}$/.test(code)){$('totpSetupStatus').textContent='Введите 6 цифр из приложения';return}
+    button.disabled=true;
+    try{
+      const response=await fetch('/api/auth/2fa/confirm',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      $('enableTotp').classList.add('hidden');
+      $('disableTotp').classList.remove('hidden');
+      $('totpSetupStatus').textContent='2FA включена. Сохраните резервные коды в надёжном месте.';
+      notify('Двухфакторная аутентификация включена');
+    }catch(error){
+      $('totpSetupStatus').textContent=error.message||'Не удалось включить 2FA.';
+    }finally{button.disabled=false}
+  };
+  $('cancelTotpSetup').onclick=()=>{
+    $('totpSetupPanel').classList.add('hidden');
+    $('totpSetupCode').value='';
+  };
+  $('disableTotp').onclick=async()=>{
+    const code=window.prompt('Введите 6 цифр из приложения-аутентификатора для отключения 2FA');
+    if(!code)return;
+    try{
+      const response=await fetch('/api/auth/2fa/disable',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code.trim()})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      $('disableTotp').classList.add('hidden');
+      $('enableTotp').classList.remove('hidden');
+      $('accountStatus').textContent='Двухфакторная аутентификация отключена.';
+      notify('2FA отключена');
+    }catch(error){notify(error.message||'Не удалось отключить 2FA')}
+  };
   document.querySelectorAll('.provider-button[data-provider]').forEach(button=>{
     const provider=button.dataset.provider,name=OAUTH_NAMES[provider],available=Boolean(cloudApiBase)&&(!desktopLocalAI||Boolean(window.floxDesktop?.startOAuth))&&floxConfig.oauth!==false;
     button.disabled=!available;
@@ -3251,6 +3973,7 @@
       if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
       localStorage.removeItem('floxzert-cloud-token');
       localStorage.removeItem('floxzert-cloud-expires-at');
+      syncAccountOverview();
       multiplayerUserId=null;
       $('accountStatus').textContent='Вы вышли из облачного аккаунта; локальная копия проекта сохранена';
       setAccountMode('register');
@@ -3273,7 +3996,7 @@
     if(tab==='assistant'){if(!requireAiAccess())return;$('settingsModal').classList.add('hidden');$('assistantPanel').classList.remove('hidden') }
     if(tab==='features')renderFeatureCatalog();
     if(tab==='shortcuts')renderShortcutList();
-    if(tab==='learning')renderLearning();
+    if(tab==='learning'){renderLearning();renderLearningResources();}
   });
   $('shortcutSearch').oninput=renderShortcutList;
   $('enableShortcuts').onclick=enableAvailableShortcuts;
@@ -3324,6 +4047,12 @@
     ['#openSocial','Сообщество и справка','В «Сообществе» проекты, друзья и общий тулбокс. В «Справке» ответы на частые вопросы. Это обучение можно повторить в «Настройки» → «Обучение».']
   ];
   const onboardingSteps=TOUR_STEPS.map(([selector,title,description])=>({selector,title,description}));
+  const firstRunStepSelectors=[
+    '#artboard','[data-tool="brush"]','[data-tool="fill"]','#fillEnabled','#objectOpacity',
+    '[data-tool="lasso"]','#addFrame','#copyFrame','#playButton'
+  ];
+  const firstRunSteps=onboardingSteps.filter(step=>firstRunStepSelectors.includes(step.selector));
+  let activeTourSteps=onboardingSteps;
   const LEARN_AUTO=[
     ['[data-tool="eraser"]','Стереть ластиком'],['[data-tool="fill"]','Залить фигуру'],['[data-tool="line"]','Провести линию'],
     ['[data-tool="ellipse"]','Создать эллипс'],['[data-tool="polygon"],[data-tool="star"],[data-tool="triangle"]','Создать многоугольник или звезду'],
@@ -3340,37 +4069,149 @@
     localStorage.setItem('floxzert-welcome','seen');
     clearTourHighlights();
     ['welcomeModal','settingsModal'].forEach(id=>{if($(id))$(id).classList.add('hidden')});
+    syncAccountOverview();
     markLearningComplete('Создать аккаунт или войти');
+    if(localStorage.getItem('floxzert-cloud-token'))void loadCloudSyncState();
+  }
+  function enterGuestMode(){
+    localStorage.removeItem('floxzert-cloud-token');
+    localStorage.removeItem('floxzert-cloud-expires-at');
+    localStorage.setItem('floxzert-guest','true');
+    localStorage.setItem('floxzert-welcome','seen');
+    if(!localStorage.getItem('floxzert-guest-id')){
+      localStorage.setItem('floxzert-guest-id',crypto.randomUUID?crypto.randomUUID():`guest-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    }
+    localStorage.setItem('floxzert-guest-created-at',localStorage.getItem('floxzert-guest-created-at')||new Date().toISOString());
+    syncAccountOverview();
+    markLearningComplete('Продолжить как гость');
+  }
+  function exportGuestBackup(){
+    save();
+    const snapshot={
+      format:'FloxZertGuestBackup',
+      format_version:1,
+      exported_at:new Date().toISOString(),
+      guest_id:localStorage.getItem('floxzert-guest-id')||'',
+      project:typeof projectData==='function'?projectData():null,
+      current_project_id:localStorage.getItem('floxzert-project-id')||null,
+      preferences:Object.fromEntries(Array.from({length:localStorage.length},(_,index)=>{
+        const key=localStorage.key(index);
+        return [key,key?.startsWith('floxzert-')?localStorage.getItem(key):null];
+      }).filter(([key,value])=>key?.startsWith('floxzert-')&&value!==null)),
+    };
+    const blob=new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob),link=document.createElement('a');
+    link.href=url;link.download=`floxzert-guest-backup-${new Date().toISOString().slice(0,10)}.json`;
+    document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   if($('tourSkip'))$('tourSkip').onclick=()=>finishTour();
-  if(cloudApiBase&&!desktopLocalAI){
-    if($('openLocalAccount'))$('openLocalAccount').textContent='Войти или зарегистрироваться';
+  if(cloudApiBase){
+    if($('openLocalAccount'))$('openLocalAccount').textContent='Войти или создать аккаунт';
     const welcomeText=document.querySelector('#welcomeContent p');
-    if(welcomeText)welcomeText.textContent='Войдите, чтобы проекты синхронизировались между устройствами, или продолжите как гость. Это окно показывается только один раз.';
+    if(welcomeText)welcomeText.textContent='Создайте аккаунт или войдите, чтобы синхронизировать проекты между устройствами, либо продолжите как гость. Это окно показывается только один раз.';
   }
   let tourIndex=-1;
+  function saveOnboardingProgress(stepIndex){
+    try{
+      localStorage.setItem('floxzert-onboarding-progress',JSON.stringify({
+        step:stepIndex+1,total:activeTourSteps.length,completed:false
+      }))
+      queueCloudSyncState()
+    }catch(error){console.warn('Could not save onboarding progress',error)}
+  }
   function clearTourHighlights(){document.querySelectorAll('.tour-highlight').forEach(element=>element.classList.remove('tour-highlight'))}
   function showTourStep(index){
-    tourIndex=Math.max(0,Math.min(onboardingSteps.length-1,index));clearTourHighlights();
-    const step=onboardingSteps[tourIndex],target=document.querySelector(step.selector);
+    tourIndex=Math.max(0,Math.min(activeTourSteps.length-1,index));clearTourHighlights();
+    const step=activeTourSteps[tourIndex],target=document.querySelector(step.selector);
     $('welcomeContent').classList.add('hidden');$('tourPanel').classList.remove('hidden');
-    $('tourProgressText').textContent=`Шаг ${tourIndex+1} из ${onboardingSteps.length}`;
-    $('tourProgressBar').style.width=`${(tourIndex+1)/onboardingSteps.length*100}%`;
+    $('tourProgressText').textContent=`Шаг ${tourIndex+1} из ${activeTourSteps.length}`;
+    $('tourProgressBar').style.width=`${(tourIndex+1)/activeTourSteps.length*100}%`;
     $('tourTitle').textContent=step.title;$('tourDescription').textContent=step.description;
     $('tourBack').disabled=tourIndex===0;
-    $('tourNext').textContent=tourIndex===onboardingSteps.length-1?'Готово':'Далее';
+    $('tourNext').textContent=tourIndex===activeTourSteps.length-1?'Готово':'Далее';
+    saveOnboardingProgress(tourIndex);
     if(target){target.classList.add('tour-highlight');target.scrollIntoView?.({block:'nearest',behavior:'smooth'})}
   }
   function finishTour(){
-    clearTourHighlights();localStorage.setItem('floxzert-welcome','seen');localStorage.setItem('floxzert-guest',localStorage.getItem('floxzert-guest')||'true');
+    clearTourHighlights();
+    localStorage.setItem('floxzert-welcome','seen');
+    localStorage.setItem('floxzert-guest',localStorage.getItem('floxzert-guest')||'true');
+    try{localStorage.setItem('floxzert-onboarding-progress',JSON.stringify({step:activeTourSteps.length,total:activeTourSteps.length,completed:true}))}catch(error){console.warn('Could not save completed onboarding',error)}
+    queueCloudSyncState();
+    markLearningComplete('Пройти приветственный гайд');
     $('welcomeModal').classList.add('hidden');
   }
-  if($('continueGuest'))$('continueGuest').onclick=()=>{localStorage.setItem('floxzert-guest','true');updateAiAccess();showTourStep(0)};
+  if($('continueGuest'))$('continueGuest').onclick=()=>{enterGuestMode();updateAiAccess();activeTourSteps=firstRunSteps;showTourStep(0)};
+  if($('guestExportBackup'))$('guestExportBackup').onclick=()=>{exportGuestBackup();notify('Гостевая резервная копия экспортирована')};
+  if($('guestImportBackup'))$('guestImportBackup').onclick=()=>$('guestBackupImport').click();
+  if($('guestBackupImport'))$('guestBackupImport').onchange=event=>{
+    const file=event.target.files?.[0];if(!file)return;
+    const reader=new FileReader();
+    reader.onerror=()=>notify('Не удалось прочитать гостевую резервную копию');
+    reader.onload=()=>{
+      try{
+        const backup=JSON.parse(String(reader.result));
+        if(backup.format!=='FloxZertGuestBackup'||backup.format_version!==1||!backup.project)throw new Error('Выбран файл не является гостевой резервной копией FloxZert');
+        snapshot();applyProjectData(normalizeProjectFile({format:'FLOX',format_version:1,project:backup.project}));
+        projectDirty=true;save();
+        if(backup.preferences&&typeof backup.preferences==='object'){
+          Object.entries(backup.preferences).forEach(([key,value])=>{
+            if(key==='floxzert-guest'||key==='floxzert-cloud-token')return;
+            if(typeof value==='string')localStorage.setItem(key,value);
+          });
+        }
+        renderLayers();renderTimeline();render();
+        notify('Гостевая резервная копия восстановлена');
+      }catch(error){notify(error.message||'Не удалось восстановить резервную копию')}
+      finally{event.target.value=''}
+    };
+    reader.readAsText(file);
+  };
+  if($('guestExit'))$('guestExit').onclick=()=>{
+    enterGuestMode();
+    localStorage.removeItem('floxzert-guest');
+    localStorage.removeItem('floxzert-welcome');
+    syncAccountOverview();
+    $('welcomeModal').classList.remove('hidden');
+    $('welcomeContent').classList.remove('hidden');
+    $('tourPanel').classList.add('hidden');
+    $('settingsModal').classList.add('hidden');
+  };
   if($('openLocalAccount'))$('openLocalAccount').onclick=()=>{$('welcomeModal').classList.add('hidden');$('settingsModal').classList.remove('hidden');document.querySelector('[data-settings-tab="account"]').click()};
-  if($('restartGuide'))$('restartGuide').onclick=()=>{$('settingsModal').classList.add('hidden');$('welcomeContent').classList.remove('hidden');$('tourPanel').classList.add('hidden');$('welcomeModal').classList.remove('hidden')};
+  if($('restartGuide'))$('restartGuide').onclick=()=>{$('settingsModal').classList.add('hidden');$('welcomeContent').classList.remove('hidden');$('tourPanel').classList.add('hidden');activeTourSteps=onboardingSteps;$('welcomeModal').classList.remove('hidden');showTourStep(0)};
   $('tourBack').onclick=()=>showTourStep(tourIndex-1);
-  $('tourNext').onclick=()=>{if(tourIndex>=onboardingSteps.length-1)finishTour();else showTourStep(tourIndex+1)};
+  $('tourNext').onclick=()=>{if(tourIndex>=activeTourSteps.length-1)finishTour();else showTourStep(tourIndex+1)};
+  function syncAccountOverview(profileOverride=null){
+    const profile=profileOverride||JSON.parse(localStorage.getItem('floxzert-account')||'null');
+    const planLimits={free:'Бесплатный · 100 ИИ-токенов в день',creator:'Creator · 500 ИИ-токенов в день',team:'Team · 2 000 ИИ-токенов в день'};
+    if($('accountPlanStatus'))$('accountPlanStatus').textContent=planLimits[profile?.plan||'free']||planLimits.free;
+    if($('accountSyncStatus'))$('accountSyncStatus').textContent=localStorage.getItem('floxzert-cloud-token')
+      ?'Облачная синхронизация включена'
+      :cloudApiBase?'Не настроена · локальная копия сохранена':'Локальный режим · только на этом устройстве';
+    const guestMode=localStorage.getItem('floxzert-guest')==='true';
+    if($('guestModePanel'))$('guestModePanel').classList.toggle('hidden',!guestMode);
+  }
+  async function loadBillingUsage(){
+    if(!cloudApiBase||!localStorage.getItem('floxzert-cloud-token')){
+      if($('billingUsagePanel'))$('billingUsagePanel').classList.add('hidden');
+      return;
+    }
+    if($('billingUsagePanel'))$('billingUsagePanel').classList.remove('hidden');
+    try{
+      const response=await fetch('/api/billing/plans');
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      const usage=result.usage||{};
+      if($('billingUsageText'))$('billingUsageText').textContent=
+        `${usage.plan==='free'?'Бесплатный':usage.plan==='creator'?'Creator':'Team'} · использовано ${usage.tokens||0} из ${usage.limit||0} ИИ-токенов сегодня · осталось ${usage.remaining||0}`;
+      if(result.consent&&!result.consent.accepted)$('accountStatus').textContent='Нужны актуальные согласия с условиями и политикой конфиденциальности.';
+    }catch(error){
+      if($('billingUsageText'))$('billingUsageText').textContent=error.message||'Не удалось загрузить лимиты тарифа.';
+    }
+  }
+  if($('loadBillingPlans'))$('loadBillingPlans').onclick=loadBillingUsage;
   function initializeAccountOnboarding(){
+    syncAccountOverview();
     const timezoneSelect=$('accountTimezone');
     if(timezoneSelect){
       const zones=Intl.supportedValuesOf?Intl.supportedValuesOf('timeZone'):['UTC','Europe/Kyiv','Europe/Berlin','America/New_York','Asia/Tokyo'];
@@ -3389,6 +4230,8 @@
     if(cloudApiBase){
       const token=localStorage.getItem('floxzert-cloud-token');
       setAccountMode(token?'login':'register');
+      if(token)void loadCloudSyncState();
+      if(token)void loadBillingUsage();
       $('accountModeHint').textContent=desktopLocalAI
         ?'Аккаунты и проекты хранятся на сервере. Desktop подключается без CAPTCHA.'
         :turnstileSiteKey
@@ -3410,9 +4253,11 @@
             language:savedProfile?.language||'ru',
             timezone:savedProfile?.timezone||'',
             plan:result.user.plan||'free',
-            consent:Boolean(savedProfile?.consent)
+            consent:Boolean(savedProfile?.consent),
+            totp_enabled:Boolean(result.user.totp_enabled)
           };
           localStorage.setItem('floxzert-account',JSON.stringify(profile));
+          syncAccountOverview(profile);
           $('accountName').value=profile.name||'';
           $('accountStatus').textContent=`Вход выполнен: ${profile.name||profile.email} · облачная синхронизация включена`;
         }).catch(error=>{
@@ -3435,6 +4280,70 @@
     const reader=new FileReader();reader.onload=()=>{const avatar=String(reader.result);localStorage.setItem('floxzert-account-avatar',avatar);$('accountAvatarPreview').textContent='';$('accountAvatarPreview').style.backgroundImage=`url(${avatar})`;$('accountAvatarPreview').style.backgroundSize='cover';$('accountAvatarPreview').style.backgroundPosition='center';notify('Аватар готов к сохранению профиля')};reader.readAsDataURL(file);
   };
   initializeAccountOnboarding();
+  const resetUrl=new URL(location.href),resetToken=resetUrl.searchParams.get('reset_token');
+  if(resetToken){
+    activePasswordResetToken=resetToken;
+    resetUrl.searchParams.delete('reset_token');
+    history.replaceState(null,'',resetUrl.pathname+(resetUrl.search?resetUrl.search:'')+resetUrl.hash);
+    $('settingsModal').classList.remove('hidden');
+    document.querySelector('[data-settings-tab="account"]').click();
+    $('accountForm').classList.add('hidden');$('accountProviderGrid').classList.add('hidden');
+    $('passwordResetPanel').classList.remove('hidden');
+    $('passwordResetStatus').textContent='';
+    if(!cloudApiBase)$('passwordResetStatus').textContent='Облачный API не настроен: откройте ссылку в опубликованной веб-версии.'
+  }
+  const verificationUrl=new URL(location.href),verificationToken=verificationUrl.searchParams.get('verify_token');
+  if(verificationToken){
+    verificationUrl.searchParams.delete('verify_token');
+    history.replaceState(null,'',verificationUrl.pathname+(verificationUrl.search?verificationUrl.search:'')+verificationUrl.hash);
+    $('welcomeModal').classList.add('hidden');
+    $('settingsModal').classList.remove('hidden');
+    document.querySelector('[data-settings-tab="account"]').click();
+    $('accountStatus').textContent='Подтверждаем адрес электронной почты…';
+    void (async()=>{
+      if(!cloudApiBase)throw new Error('Облачный API не настроен: откройте ссылку в опубликованной веб-версии.');
+      const response=await fetch('/api/auth/email-verification/confirm',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({token:verificationToken})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      if(typeof result.email==='string')$('accountEmail').value=result.email;
+      setAccountMode('login');
+      $('accountStatus').textContent='Email подтверждён. Теперь войдите в аккаунт.';
+    })().catch(error=>{
+      $('accountStatus').textContent=error.message||'Не удалось подтвердить email.';
+      console.error('Email verification failed',error);
+    });
+  }
+  const magicParams=new URLSearchParams(location.hash.replace(/^#/,''));
+  const magicToken=magicParams.get('magic_token'),magicState=magicParams.get('magic_state');
+  if(magicToken||magicState){
+    history.replaceState(null,'',location.pathname+location.search);
+    $('welcomeModal').classList.add('hidden');
+    $('settingsModal').classList.remove('hidden');
+    document.querySelector('[data-settings-tab="account"]').click();
+    $('accountStatus').textContent='Проверяем ссылку для входа…';
+    void (async()=>{
+      if(!cloudApiBase)throw new Error('Облачный API не настроен: откройте ссылку в опубликованной веб-версии.');
+      const response=await fetch('/api/auth/magic-link/confirm',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({token:magicToken,state:magicState})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      if(result.return_to==='desktop'){
+        if(typeof result.code!=='string'||typeof result.state!=='string')throw new Error('Сервер вернул неполную ссылку Desktop');
+        $('accountStatus').textContent='Возвращаемся в Desktop для завершения входа…';
+        location.assign(`floxzert://magic/complete?code=${encodeURIComponent(result.code)}&state=${encodeURIComponent(result.state)}`);
+        return;
+      }
+      await completeMagicLogin(result);
+    })().catch(error=>{
+      $('accountStatus').textContent=error.message||'Не удалось выполнить вход по ссылке.';
+      console.error('Magic-link confirmation failed',error);
+    });
+  }
   updateAiAccess();
   oauthReturnPromise=consumeOAuthCallback(location.hash);
   window.floxDesktop?.onOAuthCallback(url=>{
@@ -3460,6 +4369,34 @@
       console.error('Desktop OAuth callback rejected',error);
       notify(error.message)
     }
+  });
+  window.floxDesktop?.onMagicLinkCallback(url=>{
+    void (async()=>{
+      const callbackUrl=new URL(url);
+      if(callbackUrl.protocol!=='floxzert:'||callbackUrl.hostname!=='magic'||callbackUrl.pathname!=='/complete'||callbackUrl.hash)throw new Error('Получена недопустимая ссылка входа');
+      const entries=[...callbackUrl.searchParams.entries()];
+      if(entries.length!==2||new Set(entries.map(([key])=>key)).size!==2||entries.some(([key])=>!['code','state'].includes(key)))throw new Error('В ссылке входа неверные параметры');
+      const code=callbackUrl.searchParams.get('code'),state=callbackUrl.searchParams.get('state');
+      const expected=localStorage.getItem('floxzert-magic-state');
+      localStorage.removeItem('floxzert-magic-state');
+      if(!expected||state!==expected)throw new Error('Вход отклонён: не совпал код проверки');
+      if(!cloudApiBase)throw new Error('Облачный API не настроен');
+      const response=await nativeFetch(`${cloudApiBase}/api/auth/oauth/exchange`,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,state})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      await completeMagicLogin(result);
+      $('welcomeModal').classList.add('hidden');
+      $('settingsModal').classList.remove('hidden');
+      document.querySelector('[data-settings-tab="account"]').click();
+    })().catch(error=>{
+      console.error('Desktop magic-link callback failed',error);
+      notify(`Вход по ссылке не выполнен: ${error.message||'ошибка авторизации'}`);
+      $('settingsModal').classList.remove('hidden');
+      document.querySelector('[data-settings-tab="account"]').click();
+      $('accountStatus').textContent=error.message||'Не удалось выполнить вход по ссылке.';
+    });
   });
   async function initializeMultiplayerIdentity(){
     if(!apiReady)return;
@@ -3514,7 +4451,7 @@
   document.addEventListener('keyup',releaseHeldShortcut);
   window.addEventListener('blur',()=>{activeShortcutContext='global';clearPendingShortcutStates()});
   window.addEventListener('beforeunload',()=>{if(projectDirty){try{localStorage.setItem('floxzert-project',JSON.stringify(projectData()))}catch(error){console.error('Emergency local save failed',error)}}});
-  renderLayers();renderTimeline();render();applyZoom();renderFeatureCatalog();renderLearning();
+  renderLayers();renderTimeline();render();applyZoom();renderFeatureCatalog();renderLearning();renderLearningResources();
   void (async()=>{
     await oauthReturnPromise;
     await initializeProjectStorage();
@@ -3542,7 +4479,6 @@
   },5000);
   const hasSession=Boolean(localStorage.getItem('floxzert-cloud-token'))||(localStorage.getItem('floxzert-guest')==='false'&&Boolean(localStorage.getItem('floxzert-account')));
   if(!hasSession&&!localStorage.getItem('floxzert-welcome'))$('welcomeModal').classList.remove('hidden');
-  localStorage.setItem('floxzert-welcome','seen');
   const savedProfile=JSON.parse(localStorage.getItem('floxzert-account')||'null');
   if(savedProfile&&!cloudApiBase){$('accountEmail').value=savedProfile.email||'';$('accountName').value=savedProfile.name||'';$('accountLanguage').value=savedProfile.language||'ru';$('accountStatus').textContent=`Локальный профиль: ${savedProfile.name||savedProfile.email||'без имени'} · облачная синхронизация отключена`}
   if(settings.theme)applyTheme(settings.theme);
