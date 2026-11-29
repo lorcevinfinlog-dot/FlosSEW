@@ -3613,6 +3613,9 @@
     });
     const result=await response.json();
     if(!response.ok){
+      if(result.code==='email_verification_not_configured'){
+        throw new Error('Регистрация временно недоступна: на сервере не настроена отправка письма подтверждения. Администратору нужно задать SMTP-переменные FLOXZERT_SMTP_HOST, FLOXZERT_SMTP_USER, FLOXZERT_SMTP_PASSWORD и FLOXZERT_SMTP_FROM в Railway.');
+      }
       if(result.code==='email_not_verified'||result.code==='verification_email_failed'){
         $('accountEmail').value=email;
         $('accountPassword').value='';$('accountPasswordConfirm').value='';
