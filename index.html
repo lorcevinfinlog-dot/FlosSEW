@@ -84,7 +84,7 @@
           <div class="tool-context">
             <span class="context-label" id="activeToolLabel">Перемещение</span>
             <span class="context-separator"></span>
-            <label class="compact-control">Размер <input id="brushSize" type="number" min="1" max="80" value="8"><span>px</span></label>
+            <label class="compact-control"><span id="toolWidthLabel">Размер</span> <input id="brushSize" type="number" min="1" max="80" value="8"><span>px</span></label>
             <label class="compact-control">Непрозрачность <input id="opacity" type="range" min="5" max="100" value="100"><b id="opacityValue">100%</b></label>
             <label class="compact-control hidden" id="strokeWidthContextControl" title="Толщина обводки выделенного объекта">Обводка <input id="strokeWidthContext" type="number" min="0" max="80" value="4"><span>px</span></label>
             <label class="check-control"><input type="checkbox" id="fillEnabled" checked> Заливка</label>
@@ -141,6 +141,7 @@
               <button id="clearLayerFrame" title="Удалить содержимое текущего кадра активного слоя">⌫</button>
               <button id="clearCanvasFrame" title="Очистить весь текущий кадр на всех слоях" aria-label="Очистить весь текущий кадр на всех слоях">✕</button>
               <button id="addFrame" title="Добавить кадр">＋ Кадр</button>
+              <button id="deleteFrame" title="Удалить текущий кадр и сдвинуть последующие" aria-label="Удалить текущий кадр">🗑 Кадр</button>
               <button id="copyFrame" title="Копировать кадр">▣</button>
               <select id="tweenEasing" aria-label="Кривая easing" title="Кривая motion tween"><option value="linear">Linear</option><option value="ease-in">Ease in</option><option value="ease-out">Ease out</option><option value="ease-in-out">Ease in/out</option></select>
               <button id="addFrameMarker" title="Добавить маркер кадра">⚑</button>

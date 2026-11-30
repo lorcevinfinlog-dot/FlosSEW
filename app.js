@@ -204,7 +204,7 @@
   let layers = [{id:'layer-1',name:'Эскиз',visible:true,locked:false,opacity:100},{id:'layer-2',name:'Персонаж',visible:true,locked:false,opacity:100},{id:'layer-3',name:'Фон',visible:true,locked:false,opacity:100}], draggedLayerId=null;
   let layerOpacityById = new Map(layers.map(layer=>[layer.id,layer.opacity]));
   let activeLayer = 'layer-2', objects = [], history = [], redoStack = [], assets = [], imageCache = new Map(), selectedIds = new Set(), clipboard = [];
-  let frameStates = {}, settings = {curve_smoothing:'off',smoothing_sensitivity:50,smoothing_jitter_threshold:6,features:{},shortcuts:{},shortcut_enabled:{},shortcut_options:{},selection_channels:{},timeline_fps:12,onion_mode:'off',onion_frames:2,loop_enabled:true,loop_start:1,loop_end:12,playback_speed:1,tween_easing:'linear',motion_tween_duration:12,frame_markers:{},blank_keyframes:{},default_fill_enabled:true,fill_gradient_enabled:false,fill_gradient_type:'linear',fill_gradient_angle:0,fill_gradient_stops:[{offset:0,color:'#f0a36b'},{offset:100,color:'#e05d8a'}],frame_quality_scale:1,brush_size:8,blur_radius:8,stroke_color:'#f0a36b',fill_color:'#f0a36b',shadow_color:'#20202a',shadow_enabled:false}, recordingShortcut = null, paletteIndex = 0;
+  let frameStates = {}, settings = {curve_smoothing:'off',smoothing_sensitivity:50,smoothing_jitter_threshold:6,features:{},shortcuts:{},shortcut_enabled:{},shortcut_options:{},selection_channels:{},timeline_fps:12,onion_mode:'off',onion_frames:2,loop_enabled:true,loop_start:1,loop_end:12,playback_speed:1,tween_easing:'linear',motion_tween_duration:12,frame_markers:{},blank_keyframes:{},default_fill_enabled:true,fill_gradient_enabled:false,fill_gradient_type:'linear',fill_gradient_angle:0,fill_gradient_stops:[{offset:0,color:'#f0a36b'},{offset:100,color:'#e05d8a'}],frame_quality_scale:1,brush_size:8,shape_stroke_width:4,blur_radius:8,stroke_color:'#f0a36b',fill_color:'#f0a36b',shadow_color:'#20202a',shadow_enabled:false}, recordingShortcut = null, paletteIndex = 0;
   Object.assign(settings,{background_color:'#fbfaf7',grid_enabled:false,grid_size:100,grid_snap_enabled:false,grid_diagonals_enabled:false,preview_quality:'balanced',curve_smoothing_enabled:false});
   let currentProjectId = null, currentProjectRole='owner', projectRevision = 0, apiReady = false, saveTimer = null, saveInFlight = false, savePending = false, projectDirty = false, saveBlocked = false;
   let multiplayerUserId = null;
@@ -847,7 +847,7 @@
     renderAssetLibrary();
   }
   function renderTimeline(){
-    const ruler=$('frameRuler'), rows=$('frameRows');ruler.innerHTML='';rows.innerHTML='';
+    const ruler=$('frameRuler'), rows=$('frameRows');ruler.replaceChildren();rows.replaceChildren();
     const keyframes=new Map(),tweenFrames=new Map(),tracks=new Map();
     for(const object of objects){
       if(!keyframes.has(object.layer))keyframes.set(object.layer,new Set());
@@ -914,8 +914,16 @@
     }
   });
   document.querySelectorAll('.tool[data-tool]').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
+  const toolUsesShapeStrokeWidth=t=>['line','rect','roundrect','ellipse','triangle','polygon','star'].includes(t);
+  function syncToolWidthControl(){
+    const shapeWidth=toolUsesShapeStrokeWidth(tool),control=$('brushSize');
+    $('toolWidthLabel').textContent=shapeWidth?'Толщина':'Размер';
+    control.min=shapeWidth?'0':'1';
+    control.value=shapeWidth?settings.shape_stroke_width:settings.brush_size
+  }
   function setTool(t){
     tool=t;document.querySelectorAll('.tool[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));$('activeToolLabel').textContent=labels[t]||t;$('toolBadge').textContent=t.toUpperCase();canvas.style.cursor=t==='select'?'default':t==='text'?'text':'crosshair';
+    syncToolWidthControl();
     $('blurSettings').classList.toggle('hidden',t!=='blur');
     if(['brush','pencil','rect','ellipse','line','text','polygon','star','triangle','roundrect'].includes(t))markLearningComplete('Выбрать инструмент');
     if(t==='blur')markLearningComplete('Размыть объект');
@@ -1423,7 +1431,7 @@
     const freehandTool=['brush','pencil','eraser'].includes(tool),rawStart={...p};
     p=snapPoint(p);drawing=true;start=p;const shapeType=freehandTool?'stroke':tool;
     const pointerPressure=$('pressure').checked&&e.pointerType!=='mouse'?e.pressure:1;
-    preview={id:crypto.randomUUID(),type:shapeType,isEraser:tool==='eraser'||undefined,x:p.x,y:p.y,x2:p.x,y2:p.y,points:[{...p,pressure:pointerPressure}],rawPoints:freehandTool?[{...rawStart,pressure:pointerPressure}]:undefined,pressureEnabled:$('pressure').checked,stroke:tool==='eraser'?'#000000':strokeColor.value,fill:$('fillEnabled').checked?fillColor.value:'transparent',fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,strokeEnabled:true,width:freehandTool?Math.max(1,Math.min(80,Number($('brushSize').value)||8)):Number($('strokeWidth').value),opacity:Number($('opacity').value),dash:$('strokeStyle').value==='solid'?'solid':$('strokeStyle').value,shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};
+    preview={id:crypto.randomUUID(),type:shapeType,isEraser:tool==='eraser'||undefined,x:p.x,y:p.y,x2:p.x,y2:p.y,points:[{...p,pressure:pointerPressure}],rawPoints:freehandTool?[{...rawStart,pressure:pointerPressure}]:undefined,pressureEnabled:$('pressure').checked,stroke:tool==='eraser'?'#000000':strokeColor.value,fill:$('fillEnabled').checked?fillColor.value:'transparent',fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,strokeEnabled:true,width:freehandTool?Math.max(1,Math.min(80,Number($('brushSize').value)||8)):settings.shape_stroke_width,opacity:Number($('opacity').value),dash:$('strokeStyle').value==='solid'?'solid':$('strokeStyle').value,shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};
     if(shapeType==='rect'||shapeType==='roundrect')preview.cornerRadius=shapeType==='roundrect'?18:0;
   });
   $('canvasStage').addEventListener('pointerdown',event=>{
@@ -2161,7 +2169,7 @@
   function movePaletteSelection(delta){const count=$('paletteResults').querySelectorAll('.palette-command').length;if(!count)return;paletteIndex=(paletteIndex+delta+count)%count;renderCommandPalette()}
   function activatePaletteSelection(){const button=$('paletteResults').querySelectorAll('.palette-command')[paletteIndex];button?.click()}
   function showShortcutHelp(){showManager('Рабочие сочетания клавиш');const body=$('managerBody');const text=document.createElement('p');text.className='manager-confirm';text.textContent='Сохранение: Ctrl+S · Отмена: Ctrl+Z · Повтор: Ctrl+Shift+Z или Ctrl+Y · Кисть: B · Фигуры: R, O, L · Кадр: F5 · Воспроизведение: Space. Все сочетания можно найти и переназначить в Настройки → Горячие клавиши.';const button=document.createElement('button');button.type='button';button.className='wide-button';button.textContent='Открыть раскладку';button.onclick=()=>{$('managerModal').classList.add('hidden');$('settingsButton').click();document.querySelector('[data-settings-tab="shortcuts"]').click()};body.append(text,button)}
-  function openTextEditor(position){showManager('Добавить текст');const form=document.createElement('form');form.className='manager-form';const input=document.createElement('input');input.name='text';input.maxLength=100000;input.required=true;input.placeholder='Введите текст';const submit=document.createElement('button');submit.type='submit';submit.textContent='Добавить';form.append(input,submit);form.onsubmit=event=>{event.preventDefault();snapshot();const object={id:crypto.randomUUID(),type:'text',x:position.x,y:position.y,text:input.value,stroke:strokeColor.value,fill:fillColor.value,fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,width:Number($('strokeWidth').value),textSize:Number($('brushSize').value)*4,opacity:Number($('opacity').value),shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};objects.push(object);selectedIds=new Set([object.id]);selectedId=object.id;$('managerModal').classList.add('hidden');finishChange()};$('managerBody').appendChild(form);input.focus()}
+  function openTextEditor(position){showManager('Добавить текст');const form=document.createElement('form');form.className='manager-form';const input=document.createElement('input');input.name='text';input.maxLength=100000;input.required=true;input.placeholder='Введите текст';const submit=document.createElement('button');submit.type='submit';submit.textContent='Добавить';form.append(input,submit);form.onsubmit=event=>{event.preventDefault();snapshot();const object={id:crypto.randomUUID(),type:'text',x:position.x,y:position.y,text:input.value,stroke:strokeColor.value,fill:fillColor.value,fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,width:settings.shape_stroke_width,textSize:Number($('brushSize').value)*4,opacity:Number($('opacity').value),shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};objects.push(object);selectedIds=new Set([object.id]);selectedId=object.id;$('managerModal').classList.add('hidden');finishChange()};$('managerBody').appendChild(form);input.focus()}
   $('undoButton').onclick=()=>{if(!history.length)return;redoStack.push(JSON.stringify({objects,frameStates,frameCount,currentFrame,layers,settings}));const s=JSON.parse(history.pop());objects=s.objects;frameStates=s.frameStates;frameCount=s.frameCount;currentFrame=s.currentFrame;layers=s.layers||layers;settings=s.settings||settings;syncTimelineControls();finishChange()};
   $('redoButton').onclick=()=>{if(!redoStack.length)return;history.push(JSON.stringify({objects,frameStates,frameCount,currentFrame,layers,settings}));const s=JSON.parse(redoStack.pop());objects=s.objects;frameStates=s.frameStates;frameCount=s.frameCount;currentFrame=s.currentFrame;layers=s.layers||layers;settings=s.settings||settings;syncTimelineControls();finishChange()};
   $('opacity').oninput=e=>{$('opacityValue').textContent=e.target.value+'%'};
@@ -2174,7 +2182,13 @@
     if(selection.length){beginObjectOpacityEdit();selection.forEach(object=>object.opacity=Number(e.target.value));objectOpacityChanged=true;render();markLearningComplete('Изменить прозрачность')}
   };
   $('objectOpacity').onchange=()=>{if(!objectOpacityEditing)return;if(objectOpacityChanged)finishChange();else history.pop();objectOpacityEditing=false;objectOpacityChanged=false};
-  $('brushSize').onchange=e=>{settings.brush_size=Math.max(1,Math.min(80,Number(e.target.value)||8));e.target.value=settings.brush_size;save()};
+  $('brushSize').onchange=e=>{
+    const shapeWidth=toolUsesShapeStrokeWidth(tool),fallback=shapeWidth?4:8;
+    const value=Number(e.target.value);
+    const normalized=Number.isFinite(value)?Math.max(shapeWidth?0:1,Math.min(80,value)):fallback;
+    if(shapeWidth)settings.shape_stroke_width=normalized;else settings.brush_size=normalized;
+    e.target.value=normalized;save()
+  };
   $('blurRadius').onchange=e=>{settings.blur_radius=Math.max(1,Math.min(80,Number(e.target.value)||8));e.target.value=settings.blur_radius;save()};
   let layerOpacityEditing=false;
   $('layerOpacity').onpointerdown=()=>{if(!layerOpacityEditing){snapshot();layerOpacityEditing=true}};
@@ -2354,6 +2368,46 @@
     layers.forEach(layer=>setBlankKeyframe(layer.id,frame,true));
     selectedIds.clear();selectedId=null;finishChange();
     notify(`Кадр ${frame} очищен на всех слоях`)
+  };
+  $('deleteFrame').onclick=()=>{
+    if(frameCount<=1){notify('В проекте должен остаться хотя бы один кадр');return}
+    const deletedFrame=currentFrame;
+    if(!window.confirm(`Удалить кадр ${deletedFrame} и сдвинуть последующие кадры? Действие можно отменить через Ctrl+Z.`))return;
+    snapshot();
+    objects=objects.filter(object=>object.frame!==deletedFrame);
+    objects.forEach(object=>{if(object.frame>deletedFrame)object.frame--});
+    const shiftedFrameStates={};
+    Object.entries(frameStates).forEach(([key,value])=>{
+      const frame=Number(key);
+      if(!Number.isInteger(frame)||frame<1){shiftedFrameStates[key]=value;return}
+      if(frame===deletedFrame)return;
+      const targetFrame=frame>deletedFrame?frame-1:frame;
+      shiftedFrameStates[targetFrame]=Array.isArray(value)
+        ?value.map(object=>object&&typeof object==='object'?{...object,frame:targetFrame}:object)
+        :value
+    });
+    frameStates=shiftedFrameStates;
+    const shiftFrameNumber=frame=>frame>deletedFrame?frame-1:frame;
+    settings.blank_keyframes=Object.fromEntries(
+      Object.entries(settings.blank_keyframes||{}).map(([layerId,frames])=>[
+        layerId,(Array.isArray(frames)?frames:[])
+          .filter(frame=>frame!==deletedFrame).map(shiftFrameNumber)
+      ]).filter(([,frames])=>frames.length)
+    );
+    settings.frame_markers=Object.fromEntries(
+      Object.entries(settings.frame_markers||{})
+        .filter(([frame])=>Number(frame)!==deletedFrame)
+        .map(([frame,label])=>[String(shiftFrameNumber(Number(frame))),label])
+    );
+    frameCount--;
+    currentFrame=Math.min(deletedFrame,frameCount);
+    settings.loop_start=Math.max(1,Math.min(frameCount,shiftFrameNumber(settings.loop_start)));
+    settings.loop_end=Math.max(settings.loop_start,Math.min(frameCount,shiftFrameNumber(settings.loop_end)));
+    selectedIds.clear();selectedId=null;
+    if(playing){playing=false;$('playButton').textContent='▶'}
+    syncTimelineControls();
+    finishChange();
+    notify(`Кадр ${deletedFrame} удалён`)
   };
   $('addFrame').onclick=()=>{if(frameCount>=5000){notify('Достигнут предел таймлайна (5000 кадров)');return}snapshot();const sourceFrame=currentFrame,targetFrame=frameCount+1,prev=frameStates[sourceFrame]||objects.filter(o=>o.frame===sourceFrame);frameCount=targetFrame;currentFrame=targetFrame;objects=objects.filter(o=>o.frame!==targetFrame).concat(prev.map(object=>cloneObjectToFrame(object,targetFrame)));copyBlankKeyframes(sourceFrame,targetFrame);finishChange()};
   $('copyFrame').onclick=()=>{const next=currentFrame+1;if(next>5000){notify('Достигнут предел таймлайна (5000 кадров)');return}snapshot();frameCount=Math.max(frameCount,next);const sourceFrame=currentFrame,base=objects.filter(o=>o.frame===sourceFrame);objects=objects.filter(o=>o.frame!==next).concat(base.map(object=>cloneObjectToFrame(object,next)));copyBlankKeyframes(sourceFrame,next);currentFrame=next;markLearningComplete('Скопировать кадр');finishChange()};
@@ -4026,7 +4080,7 @@
     ['[data-tool="eyedropper"]','Пипетка','Кликните по любому месту холста, и его цвет станет текущим. Так легко подобрать точно такой же оттенок.'],
     ['[data-tool="blur"]','Размытие','Выберите инструмент и кликните по объекту, и он станет мягким. Силу задаёт радиус размытия в свойствах.'],
     ['#colorPickerButton','Цвета','Здесь выбираются цвета обводки и заливки. Меняйте цвет перед рисованием или у выделенного объекта: изменение применится сразу.'],
-    ['#fillEnabled','Заливка и обводка','Включайте и отключайте заливку объекта. Толщина и стиль обводки (сплошная, пунктир) настраиваются рядом.'],
+    ['#fillEnabled','Заливка и обводка','Включайте и отключайте заливку объекта. Толщина обводки фигур и линий настраивается рядом, в том числе при выключенной заливке.'],
     ['#objectOpacity','Прозрачность','Делает объект полупрозрачным: удобно для теней, дымки и стекла. У слоя есть собственная прозрачность.'],
     ['#gradientEnabled','Градиенты, тени и углы','Градиент плавно переходит между цветами: выберите тип, угол и остановки. Тень добавляет объём, а радиус скругления смягчает углы фигур.'],
     ['[data-panel="layers"]','Слои','Слой это отдельная прозрачная плёнка. Меняйте порядок и прозрачность слоёв, чтобы рисовать, не задевая остальное.'],
@@ -4035,7 +4089,7 @@
     ['#undoButton','Отмена и повтор','Ctrl+Z отменяет последнее действие, Ctrl+Shift+Z или Ctrl+Y возвращает его. Можно смело экспериментировать.'],
     ['#gridToggle','Сетка и привязка','Сетка помогает выровнять объекты. Включите привязку, и фигуры со штрихами будут прилипать к узлам; шаг сетки меняется рядом.'],
     ['#zoomIn','Масштаб','Приближайте холст для тонкой работы и отдаляйте, чтобы увидеть всю сцену. Кнопка вписывания возвращает холст целиком.'],
-    ['#addFrame','Кадры','Анимация это последовательность кадров. Добавьте кадр, измените рисунок, и в предпросмотре кадры сменят друг друга.'],
+    ['#addFrame','Кадры','Анимация это последовательность кадров. Добавляйте кадры и удаляйте ненужный кнопкой «🗑 Кадр»; содержимое и нумерация следующих кадров обновятся.'],
     ['#copyFrame','Копирование кадра','Переносит содержимое текущего кадра на следующий. Сдвигайте детали понемногу, и движение получится плавным.'],
     ['#addLayerKeyframe','Ключевые кадры','Ключевой кадр фиксирует состояние слоя: положение, размер, поворот. Между ключевыми кадрами движение можно достроить автоматически.'],
     ['#createMotionTween','Motion tween и easing','Автоматически рисует промежуточные кадры между ключевыми. Кривая easing определяет, едет ли объект равномерно, с разгоном или с торможением.'],
@@ -4419,7 +4473,9 @@
     if(settings.curve_smoothing_enabled===true&&settings.curve_smoothing==='off')settings.curve_smoothing='light';
     settings.smoothing_sensitivity=Math.max(0,Math.min(100,Number(settings.smoothing_sensitivity)||0));
     settings.smoothing_jitter_threshold=Math.max(1,Math.min(30,Number(settings.smoothing_jitter_threshold)||6));
-    $('brushSize').value=settings.brush_size;$('blurRadius').value=settings.blur_radius;
+    const shapeStrokeWidth=Number(settings.shape_stroke_width);
+    settings.shape_stroke_width=Number.isFinite(shapeStrokeWidth)?Math.max(0,Math.min(80,shapeStrokeWidth)):4;
+    syncToolWidthControl();$('blurRadius').value=settings.blur_radius;
     $('gridToggle').classList.toggle('active',settings.grid_enabled===true);$('gridToggle').setAttribute('aria-pressed',String(settings.grid_enabled===true));
     $('gridSize').value=String(settings.grid_size||100);$('gridSnap').checked=settings.grid_snap_enabled===true;
     $('gridDiagonals').checked=settings.grid_diagonals_enabled===true;
