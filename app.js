@@ -7,14 +7,16 @@
   const turnstileSiteKey=typeof floxConfig.turnstileSiteKey==='string'?floxConfig.turnstileSiteKey.trim():'';
   const nativeFetch=window.fetch.bind(window);
   window.fetch=(input,init={})=>{
-    if(typeof input==='string'&&cloudApiBase&&/^\/api\/(auth(?:\/|$)|projects(?:\/|$)|preferences(?:\/|$)|sync-state(?:\/|$)|multiplayer(?:\/|$))/.test(input)){
+    if(typeof input==='string'&&cloudApiBase&&/^\/api\/(auth(?:\/|$)|projects(?:\/|$)|preferences(?:\/|$)|sync-state(?:\/|$)|learning(?:\/|$)|multiplayer(?:\/|$))/.test(input)){
       const headers=new Headers(init.headers||{}),token=localStorage.getItem('floxzert-cloud-token');
       if(token)headers.set('Authorization',`Bearer ${token}`);
       return nativeFetch(`${cloudApiBase}${input}`,{...init,headers});
     }
     return nativeFetch(input,init)
   };
-  const OAUTH_NAMES={google:'Google',github:'GitHub',apple:'Apple'};
+  const OAUTH_NAMES={google:'Google',github:'GitHub',apple:'Apple',oidc:'корпоративный SSO'};
+  const TEAM_SSO_FEATURE_ID='catalog:0. Первый запуск, аккаунт и гайд:SSO для команд';
+  const COMMUNITY_FORUM_FEATURE_ID='catalog:0. Первый запуск, аккаунт и гайд:Форум сообщества';
   let oauthReturnMessage='',oauthReturnPromise=Promise.resolve();
   function consumeOAuthCallback(hash,fromDesktop=false){
     const rawHash=String(hash||'').replace(/^#/,'');
@@ -112,7 +114,7 @@
     loadAiProvider();
     notify('Вход по ссылке выполнен');
   }
-  const labels = {select:'Перемещение',brush:'Кисть',pencil:'Карандаш',eraser:'Ластик',fill:'Заливка',line:'Линия',rect:'Прямоугольник',roundrect:'Скруглённый прямоугольник',ellipse:'Эллипс',triangle:'Треугольник',polygon:'Многоугольник',star:'Звезда',text:'Текст',lasso:'Свободное лассо',magic:'Быстрое выделение',blur:'Размытие',eyedropper:'Пипетка'};
+  const labels = {select:'Перемещение',brush:'Кисть',pencil:'Карандаш',eraser:'Ластик',fill:'Заливка',line:'Линия',rect:'Прямоугольник',roundrect:'Скруглённый прямоугольник',ellipse:'Эллипс',triangle:'Треугольник',polygon:'Многоугольник',star:'Звезда',model3d:'3D-примитив',text:'Текст',lasso:'Свободное лассо',polygonLasso:'Полигональное рисование',quick:'Быстрое выделение',smartSplit:'Умное разделение',magic:'Волшебная палочка',cloneStamp:'Штамп клонирования',blur:'Размытие',eyedropper:'Пипетка'};
   const AI_MODELS={'flox-mini':['Flox Mini 0.1.0.1'],flox:['Flox 0.1.0.1'],floxzert:['Flox Mini 0.1.0.1'],gemini:['gemini-2.5-flash','gemini-2.5-pro'],openai:['gpt-4o-mini','gpt-4.1-mini','gpt-4o'],anthropic:['claude-haiku-4-5','claude-sonnet-4-5'],deepseek:['deepseek-chat','deepseek-reasoner'],custom:['custom']};
   const AI_PROVIDER_NAMES={'flox-mini':'Flox Mini',flox:'Flox',floxzert:'Flox Mini',gemini:'Gemini',openai:'OpenAI',anthropic:'Anthropic',deepseek:'DeepSeek',custom:'OpenAI-compatible'};
   const desktopLocalAI=window.floxDesktop?.isDesktop===true;
@@ -154,7 +156,14 @@
     {id:'tool-star',title:'Звезда',category:'Инструменты',keys:['Shift+Y']},
     {id:'tool-text',title:'Текст',category:'Инструменты',keys:['T']},
     {id:'tool-lasso',title:'Свободное лассо',category:'Инструменты',keys:['S']},
+    {id:'tool-polygonLasso',title:'Полигональное рисование по точкам',category:'Инструменты',keys:[]},
+    {id:'tool-quick',title:'Быстрое выделение кистью',category:'Инструменты',keys:['Shift+V']},
+    {id:'tool-smartSplit',title:'Умное разделение объекта кистью',category:'Инструменты',keys:[]},
+    {id:'tool-magic',title:'Волшебная палочка: выделить по диапазону цвета',category:'Инструменты',keys:['W']},
+    {id:'tool-blur',title:'Размытие',category:'Инструменты',keys:[]},
     {id:'tool-eyedropper',title:'Пипетка',category:'Инструменты',keys:['I']},
+    {id:'curveSmoothingToggle',title:'Включить / выключить сглаживание линий',category:'Рисование',keys:['Ctrl+Shift+L']},
+    {id:'straightenSelectedStrokes',title:'Выпрямить выделенные штрихи',category:'Рисование',keys:['Ctrl+Alt+Shift+G']},
     {id:'opacity-10',title:'Непрозрачность объекта 10%',category:'Свойства',keys:['1']},
     {id:'opacity-20',title:'Непрозрачность объекта 20%',category:'Свойства',keys:['2']},
     {id:'opacity-30',title:'Непрозрачность объекта 30%',category:'Свойства',keys:['3']},
@@ -198,22 +207,26 @@
   const SHORTCUT_MODES=['press','hold','double','long'];
   const SHORTCUT_CONTEXTS=['global','canvas','timeline','assistant'];
   let activeShortcutContext='global', pendingShortcutHolds=new Map(), lastShortcutPresses=new Map();
-  let tool = 'select', zoom = 1, drawing = false, start = null, preview = null, movingObject = null, moveLast = null, movingDirty = false, selectedId = null, selectionMode='replace', currentFrame = 1, frameCount = 12, playing = false, onion = false;
+  let tool = 'select', zoom = 1, drawing = false, start = null, preview = null, movingObject = null, moveLast = null, movingDirty = false, selectedId = null, selectionMode='replace', currentFrame = 1, frameCount = 12, playing = false, onion = false, currentForumTopicId='';
   let spacePanning=false,panState=null,panOffset={x:0,y:0};
-  let marquee = null, lassoSelection = null, transformState = null, blurStroke = null;
+  let marquee = null, lassoSelection = null, quickSelection = null, smartSplitStroke = null, transformState = null, blurStroke = null, cloneStampSource=null,cloneStampStroke=null,nodeEditObjectId=null,nodeEditIndex=-1,nodeDrag=null;
   let layers = [{id:'layer-1',name:'Эскиз',visible:true,locked:false,opacity:100},{id:'layer-2',name:'Персонаж',visible:true,locked:false,opacity:100},{id:'layer-3',name:'Фон',visible:true,locked:false,opacity:100}], draggedLayerId=null;
   let layerOpacityById = new Map(layers.map(layer=>[layer.id,layer.opacity]));
-  let activeLayer = 'layer-2', objects = [], history = [], redoStack = [], assets = [], imageCache = new Map(), selectedIds = new Set(), clipboard = [];
-  let frameStates = {}, settings = {curve_smoothing:'off',smoothing_sensitivity:50,smoothing_jitter_threshold:6,features:{},shortcuts:{},shortcut_enabled:{},shortcut_options:{},selection_channels:{},timeline_fps:12,onion_mode:'off',onion_frames:2,loop_enabled:true,loop_start:1,loop_end:12,playback_speed:1,tween_easing:'linear',motion_tween_duration:12,frame_markers:{},blank_keyframes:{},default_fill_enabled:true,fill_gradient_enabled:false,fill_gradient_type:'linear',fill_gradient_angle:0,fill_gradient_stops:[{offset:0,color:'#f0a36b'},{offset:100,color:'#e05d8a'}],frame_quality_scale:1,brush_size:8,shape_stroke_width:4,blur_radius:8,stroke_color:'#f0a36b',fill_color:'#f0a36b',shadow_color:'#20202a',shadow_enabled:false}, recordingShortcut = null, paletteIndex = 0;
+  let activeLayer = 'layer-2', objects = [], history = [], redoStack = [], assets = [], imageCache = new Map(), imageAdjustmentCache=new WeakMap(), timelineMediaPlayers=new Map(), audioWaveforms=new Map(), audioWaveformJobs=new Map(), selectedIds = new Set(), clipboard = [], installedPlugins=[];
+  let frameStates = {}, settings = {curve_smoothing:'off',smoothing_sensitivity:50,smoothing_jitter_threshold:6,magic_tolerance:32,quick_selection_size:48,smart_split_size:24,features:{},shortcuts:{},shortcut_enabled:{},shortcut_options:{},selection_channels:{},timeline_fps:12,onion_mode:'off',onion_frames:2,loop_enabled:true,loop_start:1,loop_end:12,playback_speed:1,tween_easing:'linear',motion_tween_duration:12,frame_markers:{},blank_keyframes:{},default_fill_enabled:true,fill_gradient_enabled:false,fill_gradient_type:'linear',fill_gradient_angle:0,fill_gradient_stops:[{offset:0,color:'#f0a36b'},{offset:100,color:'#e05d8a'}],fill_pattern:'none',fill_pattern_size:24,fill_pattern_color:'#e05d8a',color_swatches:['#f0a36b','#e05d8a','#20202a','#73c9a0','#579bea'],color_history:[],frame_quality_scale:1,brush_size:8,shape_stroke_width:4,fill_opacity:100,stroke_opacity:100,blur_radius:8,blur_type:'gaussian',brush_mode:'normal',brush_mask_source:'selected_shape',brush_mask_layer:'layer-2',stroke_color:'#f0a36b',fill_color:'#f0a36b',shadow_color:'#20202a',shadow_enabled:false}, recordingShortcut = null, paletteIndex = 0;
   Object.assign(settings,{background_color:'#fbfaf7',grid_enabled:false,grid_size:100,grid_snap_enabled:false,grid_diagonals_enabled:false,preview_quality:'balanced',curve_smoothing_enabled:false});
   let currentProjectId = null, currentProjectRole='owner', projectRevision = 0, apiReady = false, saveTimer = null, saveInFlight = false, savePending = false, projectDirty = false, saveBlocked = false;
   let multiplayerUserId = null;
   const strokeColor = $('strokeColor'), fillColor = $('fillColor');
   const colorIn = (hex) => {const n=parseInt(hex.slice(1),16);return `rgba(${n>>16},${(n>>8)&255},${n&255},1)`};
   const layerRenderCache=new Map(),frameObjectsCache=new Map(),blurredObjectCache=new Map(),MAX_LAYER_CACHE_BYTES=160*1024*1024,MAX_BLURRED_OBJECT_CACHE_BYTES=96*1024*1024;
-  let layerRenderCacheBytes=0,blurredObjectCacheBytes=0,layerRenderBuffer=null,pendingCanvasRender=null;
+  const MAX_WAVEFORM_SOURCE_CHARS=6*1024*1024,MAX_WAVEFORM_DECODE_BYTES=4*1024*1024,MAX_WAVEFORM_DURATION_SECONDS=60;
+  const AUDIO_EXPORT_SAMPLE_RATE=44100,MAX_AUDIO_EXPORT_SECONDS=180,MAX_AUDIO_EXPORT_CLIPS=64,MAX_AUDIO_EXPORT_SOURCE_BYTES=64*1024*1024,MAX_AUDIO_EXPORT_DECODED_BYTES=64*1024*1024,MAX_AUDIO_EXPORT_AUTOMATION_POINTS=250000;
+  const MAX_VIDEO_EXPORT_SECONDS=180,MAX_VIDEO_EXPORT_PIXELS=16_777_216;
+  const MAX_CLONE_SOURCE_PIXELS=8_000_000,MAX_CLONE_PATCH_DATA_URL_CHARS=8_000_000,MAX_CLONE_TOTAL_DATA_URL_CHARS=16_000_000,MAX_CLONE_STROKES=64;
+  let layerRenderCacheBytes=0,blurredObjectCacheBytes=0,layerRenderBuffer=null,pendingCanvasRender=null,strokeOpacityEditing=false,fillOpacityEditing=false,model3dEditing=false;
   function clearRenderCaches(){layerRenderCache.clear();frameObjectsCache.clear();layerRenderCacheBytes=0}
-  function canReuseSceneCaches(){return !transformState&&!movingObject&&!objectOpacityEditing&&!strokeWidthEditing&&!cornerRadiusEditing&&!colorEditControl&&!layerOpacityEditing}
+  function canReuseSceneCaches(){return !transformState&&!movingObject&&!objectOpacityEditing&&!strokeOpacityEditing&&!fillOpacityEditing&&!strokeWidthEditing&&!cornerRadiusEditing&&!colorEditControl&&!layerOpacityEditing&&!model3dEditing&&!objects.some(object=>object.type==='video'&&object.frame<=currentFrame&&currentFrame<object.frame+Math.max(1,Number(object.durationFrames)||1))}
   function canCacheFrameLayers(frameCountToCache=1){
     const visibleLayers=layers.filter(layer=>layer.visible).length;
     return canvas.width*canvas.height*4*visibleLayers*frameCountToCache<=MAX_LAYER_CACHE_BYTES
@@ -271,6 +284,7 @@
     const localEffects=effects.map(effect=>({
       radius:Math.max(1,Math.min(80,Number(effect.radius)||8)),
       size:Math.max(1,Math.min(80,Number(effect.size)||8)),
+      type:['gaussian','motion','surface'].includes(effect.type)?effect.type:'gaussian',
       strokes:effect.strokes.filter(points=>Array.isArray(points)&&points.length).map(points=>points.map(point=>({x:localPosition(point.x-bounds.x),y:localPosition(point.y-bounds.y)})))
     }));
     const image=object.type==='image'?imageCache.get(object.src):null;
@@ -284,7 +298,19 @@
     objectContext.setTransform(1,0,0,1,0,0);
     for(const effect of localEffects){
       const blurredCanvas=document.createElement('canvas');blurredCanvas.width=width;blurredCanvas.height=height;
-      const blurredContext=blurredCanvas.getContext('2d');blurredContext.filter=`blur(${effect.radius}px)`;blurredContext.drawImage(objectCanvas,0,0);
+      const blurredContext=blurredCanvas.getContext('2d');
+      if(effect.type==='motion'){
+        blurredContext.filter=`blur(${Math.max(1,effect.radius*.45)}px)`;
+        for(let offset=-effect.radius;offset<=effect.radius;offset+=Math.max(1,effect.radius/4)){
+          blurredContext.globalAlpha=.16;
+          blurredContext.drawImage(objectCanvas,offset*.35,0);
+          blurredContext.drawImage(objectCanvas,0,offset*.35)
+        }
+        blurredContext.filter='none';blurredContext.globalAlpha=1
+      }else{
+        blurredContext.filter=`blur(${effect.type==='surface'?Math.max(1,effect.radius*.55):effect.radius}px)`;
+        blurredContext.drawImage(objectCanvas,0,0);blurredContext.filter='none'
+      }
       const maskCanvas=document.createElement('canvas');maskCanvas.width=width;maskCanvas.height=height;
       const maskContext=maskCanvas.getContext('2d');maskContext.translate(padding,padding);maskContext.beginPath();
       effect.strokes.forEach(points=>{
@@ -366,8 +392,13 @@
     return channels
   }
   function applyProjectData(data){
+    const nextObjects=data.objects||[];
+    nextObjects.forEach(object=>{
+      if(object?.type==='model3d'&&object.geometry==='custom')window.FloxModel3DGeometry.validateMeshData(object.meshData)
+    });
     clearRenderCaches();
-    objects=data.objects||[];
+    clearTimelineMediaPlayers();
+    objects=nextObjects;
     objects.forEach(object=>{if(object.filter==='blur(5px)')delete object.filter});
     frameStates=data.frame_states||{};
     layers=(data.layers||layers).map(layer=>({...layer,opacity:layer.opacity??100}));
@@ -551,7 +582,7 @@
       const cached=frameObjectsCache.get(cacheKey);frameObjectsCache.delete(cacheKey);frameObjectsCache.set(cacheKey,cached);return cached
     }
     const visibleLayers=new Set(layers.filter(layer=>layer.visible).map(layer=>layer.id));
-    const atFrame=objects.filter(o=>o.frame===frame&&visibleLayers.has(o.layer));
+    const atFrame=objects.filter(o=>(o.frame===frame||isTimelineMedia(o)&&isMediaOnFrame(o,frame))&&visibleLayers.has(o.layer));
     const keyedTracks=new Set(atFrame.map(o=>o.trackId).filter(Boolean));
     const tracks=new Set(objects.filter(o=>o.trackId&&visibleLayers.has(o.layer)).map(o=>o.trackId));
     for(const trackId of tracks){
@@ -603,9 +634,37 @@
   function gradientForObject(){
     return {type:settings.fill_gradient_type==='radial'?'radial':'linear',angle:Math.max(-360,Math.min(360,Number(settings.fill_gradient_angle)||0)),stops:settings.fill_gradient_stops.map(stop=>({offset:Number(stop.offset),color:stop.color}))}
   }
+  function patternForObject(){
+    if(!['dots','grid','stripes','checker'].includes(settings.fill_pattern))return null;
+    return {type:settings.fill_pattern,size:Math.max(8,Math.min(128,Number(settings.fill_pattern_size)||24)),color:settings.fill_pattern_color||'#e05d8a'}
+  }
+  function createPattern(c,o){
+    const pattern=o.fillPattern||patternForObject();
+    if(!pattern||!['dots','grid','stripes','checker'].includes(pattern.type))return null;
+    const size=Math.max(8,Math.min(128,Number(pattern.size)||24));
+    const tile=document.createElement('canvas');tile.width=size;tile.height=size;
+    const tileContext=tile.getContext('2d');
+    tileContext.fillStyle=o.fill||'#f0a36b';tileContext.fillRect(0,0,size,size);
+    tileContext.strokeStyle=pattern.color||'#e05d8a';tileContext.fillStyle=pattern.color||'#e05d8a';
+    if(pattern.type==='dots'){
+      tileContext.beginPath();tileContext.arc(size/2,size/2,Math.max(2,size*.12),0,Math.PI*2);tileContext.fill()
+    }else if(pattern.type==='grid'){
+      tileContext.lineWidth=Math.max(1,size*.06);tileContext.beginPath();tileContext.moveTo(0,0);tileContext.lineTo(size,0);tileContext.moveTo(0,0);tileContext.lineTo(0,size);tileContext.stroke()
+    }else if(pattern.type==='stripes'){
+      tileContext.lineWidth=Math.max(2,size*.12);tileContext.beginPath();tileContext.moveTo(-size*.25,size);tileContext.lineTo(size*.75,0);tileContext.moveTo(size*.25,size);tileContext.lineTo(size*1.25,0);tileContext.stroke()
+    }else if(pattern.type==='checker'){
+      tileContext.fillRect(0,0,size/2,size/2);tileContext.fillRect(size/2,size/2,size/2,size/2)
+    }
+    return c.createPattern(tile,'repeat')
+  }
   function setObjectFill(c,o,ghost,ghostMode,ghostColor){
     if(ghost&&ghostMode==='tinted'){c.fillStyle=ghostColor;return}
-    if(ghost||!validGradient(o.fillGradient)||['line','stroke','eraser','blur'].includes(o.type)){c.fillStyle=ghost&&ghostMode==='outline'?'transparent':(o.fill||'transparent');return}
+    if(ghost||['line','stroke','eraser','blur'].includes(o.type)){c.fillStyle=ghost&&ghostMode==='outline'?'transparent':(o.fill||'transparent');return}
+    if(o.fillPattern){
+      const pattern=createPattern(c,o);
+      if(pattern){c.fillStyle=pattern;return}
+    }
+    if(!validGradient(o.fillGradient)){c.fillStyle=o.fill||'transparent';return}
     const bounds=objectBounds(o),cx=bounds.x+bounds.w/2,cy=bounds.y+bounds.h/2;
     if(o.fillGradient.type==='radial'){
       const radius=Math.max(1,Math.hypot(bounds.w,bounds.h)/2);
@@ -617,11 +676,134 @@
     }
     o.fillGradient.stops.slice().sort((a,b)=>a.offset-b.offset).forEach(stop=>c.fillStyle.addColorStop(Math.max(0,Math.min(1,stop.offset/100)),stop.color))
   }
+  function getAdjustedImage(image,object){
+    const adjustments=object.imageAdjustments,lut=object.imageLut,api=window.FloxImageAdjustments;
+    if(!api||(!api.hasAdjustments(adjustments)&&!lut))return image;
+    const signature=`${object.src}:${JSON.stringify(adjustments)}`,cached=imageAdjustmentCache.get(object);
+    if(cached?.signature===signature&&cached.lut===lut)return cached.canvas;
+    const width=Math.max(1,image.naturalWidth||image.width),height=Math.max(1,image.naturalHeight||image.height),canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=height;
+    const context=canvas.getContext('2d',{willReadFrequently:true});
+    context.drawImage(image,0,0,width,height);
+    const pixels=context.getImageData(0,0,width,height);
+    api.apply(pixels.data,adjustments,width,height,lut);
+    context.putImageData(pixels,0,0);
+    imageAdjustmentCache.set(object,{signature,lut,canvas});
+    return canvas
+  }
+  function getCachedImage(source){
+    let image=imageCache.get(source);
+    if(!image){
+      image=new Image();image.onload=()=>{clearRenderCaches();render()};image.src=source;imageCache.set(source,image)
+    }
+    return image
+  }
+  function imageLocalPoint(object,position){
+    const width=Number(object.x2)-Number(object.x),height=Number(object.y2)-Number(object.y);
+    if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)return null;
+    const centerX=(Number(object.x)+Number(object.x2))/2,centerY=(Number(object.y)+Number(object.y2))/2,radians=-(Number(object.rotation)||0)*Math.PI/180;
+    const dx=position.x-centerX,dy=position.y-centerY;
+    return {x:centerX+dx*Math.cos(radians)-dy*Math.sin(radians)-Number(object.x),y:centerY+dx*Math.sin(radians)+dy*Math.cos(radians)-Number(object.y)}
+  }
+  function imageWorldPoint(object,local){
+    const x=Number(object.x)+local.x,y=Number(object.y)+local.y,centerX=(Number(object.x)+Number(object.x2))/2,centerY=(Number(object.y)+Number(object.y2))/2,radians=(Number(object.rotation)||0)*Math.PI/180;
+    const dx=x-centerX,dy=y-centerY;
+    return {x:centerX+dx*Math.cos(radians)-dy*Math.sin(radians),y:centerY+dx*Math.sin(radians)+dy*Math.cos(radians)}
+  }
+  function drawImageCloneStrokes(context,object){
+    const width=Number(object.x2)-Number(object.x),height=Number(object.y2)-Number(object.y);
+    if(width<=0||height<=0||!Array.isArray(object.cloneStrokes))return;
+    for(const stroke of object.cloneStrokes){
+      const patch=getCachedImage(stroke.src);
+      if(!patch.complete||!patch.naturalWidth)continue;
+      const scaleX=width/stroke.baseWidth,scaleY=height/stroke.baseHeight;
+      context.drawImage(patch,object.x+stroke.x*scaleX,object.y+stroke.y*scaleY,stroke.width*scaleX,stroke.height*scaleY)
+    }
+  }
+  function createCloneSourceSurface(object,width,height){
+    const base=imageCache.get(object.src);
+    if(!base?.complete||!base.naturalWidth)throw new Error('Дождитесь загрузки исходного изображения');
+    const surface=document.createElement('canvas');surface.width=width;surface.height=height;
+    const context=surface.getContext('2d',{willReadFrequently:true});
+    context.drawImage(base,0,0,width,height);
+    if(window.FloxImageAdjustments
+      &&(window.FloxImageAdjustments.hasAdjustments(object.imageAdjustments)||object.imageLut)){
+      const pixels=context.getImageData(0,0,width,height);
+      window.FloxImageAdjustments.apply(pixels.data,object.imageAdjustments,width,height,object.imageLut);
+      context.putImageData(pixels,0,0)
+    }
+    for(const stroke of object.cloneStrokes||[]){
+      const patch=imageCache.get(stroke.src);
+      if(!patch?.complete||!patch.naturalWidth)throw new Error('Дождитесь загрузки предыдущих мазков штампа');
+      const scaleX=width/stroke.baseWidth,scaleY=height/stroke.baseHeight;
+      context.drawImage(patch,stroke.x*scaleX,stroke.y*scaleY,stroke.width*scaleX,stroke.height*scaleY)
+    }
+    return surface
+  }
+  function finishCloneStamp(stroke){
+    const object=stroke.object;
+    if(!objects.includes(object)||object.src!==stroke.source)return;
+    try{
+      const baseWidth=Number(object.x2)-Number(object.x),baseHeight=Number(object.y2)-Number(object.y);
+      if(!Number.isFinite(baseWidth)||!Number.isFinite(baseHeight)||baseWidth<=0||baseHeight<=0)throw new Error('Штамп клонирования поддерживает изображения с положительным размером');
+      const width=Math.ceil(baseWidth),height=Math.ceil(baseHeight);
+      if(width*height>MAX_CLONE_SOURCE_PIXELS)throw new Error('Для штампа клонирования уменьшите изображение до 8 мегапикселей или меньше');
+      const sourceSurface=createCloneSourceSurface(object,width,height);
+      const plan=window.FloxImageClone.createStrokePlan({points:stroke.points,sourcePoint:stroke.sourcePoint,imageWidth:width,imageHeight:height,brushSize:stroke.brushSize});
+      const patch=window.FloxImageClone.renderStrokePatch(sourceSurface,plan);
+      const source=patch.toDataURL('image/png');
+      if(source.length>MAX_CLONE_PATCH_DATA_URL_CHARS)throw new Error('Фрагмент штампа слишком велик для проекта');
+      const existing=Array.isArray(object.cloneStrokes)?object.cloneStrokes:[];
+      if(existing.length>=MAX_CLONE_STROKES)throw new Error(`Для изображения достигнут лимит в ${MAX_CLONE_STROKES} мазков штампа`);
+      const totalChars=existing.reduce((sum,item)=>sum+(typeof item.src==='string'?item.src.length:0),0);
+      if(totalChars+source.length>MAX_CLONE_TOTAL_DATA_URL_CHARS)throw new Error('Мазки штампа превысили лимит хранения 16 МиБ для одного изображения');
+      snapshot();
+      object.cloneStrokes=[...existing,{x:plan.x,y:plan.y,width:plan.width,height:plan.height,baseWidth,baseHeight,src:source}];
+      selectedIds=new Set([object.id]);selectedId=object.id;finishChange();notify('Мазок штампа сохранён в изображении')
+    }catch(error){
+      console.error('Could not apply clone-stamp stroke',error);
+      notify(error.message||'Не удалось применить штамп клонирования')
+    }
+  }
+  function isTimelineMedia(object){return object.type==='audio'||object.type==='video'}
+  function isMediaOnFrame(object,frame){
+    const duration=Math.max(1,Math.floor(Number(object.durationFrames)||1));
+    return object.frame<=frame&&frame<object.frame+duration
+  }
+  function shadeModelColor(color,light){
+    const match=/^#([0-9a-f]{6})$/i.exec(color||'');
+    const value=match?parseInt(match[1],16):0x6ba5d9,factor=.42+light*.58;
+    return `rgb(${Math.round((value>>16)*factor)},${Math.round(((value>>8)&255)*factor)},${Math.round((value&255)*factor)})`
+  }
+  function drawModel3d(c,object,ghost=false,ghostMode='normal',ghostColor=''){
+    const bounds=objectBounds(object),centerX=bounds.x+bounds.w/2,centerY=bounds.y+bounds.h/2;
+    const faces=window.FloxModel3DGeometry.project(object.geometry||'cube',{
+      rotation:{x:object.rotationX??24,y:object.rotationY??38,z:object.rotationZ??0},depth:object.depth??1,meshData:object.meshData
+    });
+    const baseColor=ghost&&ghostMode!=='normal'?ghostColor:(object.fill||'#6ba5d9'),scale=Math.max(1,Math.min(bounds.w,bounds.h)*.43);
+    c.lineWidth=Math.max(1,object.width||1.5);c.lineJoin='round';c.lineCap='round';
+    for(const face of faces){
+      c.beginPath();
+      face.points.forEach((point,index)=>index?c.lineTo(centerX+point.x*scale,centerY-point.y*scale):c.moveTo(centerX+point.x*scale,centerY-point.y*scale));
+      c.closePath();c.fillStyle=shadeModelColor(baseColor,face.light);c.strokeStyle=ghost&&ghostMode!=='normal'?ghostColor:(object.stroke||'#1d4166');c.fill();c.stroke()
+    }
+  }
   function drawShapeBase(c,o,ghost=false,ghostMode='normal',ghostOpacity=.15,ghostColor='',inheritedOpacity=1,layerOverride=null){
+    if(o.type==='stroke'&&o.clipMaskCanvas&&!ghost){
+      const bounds=objectBounds(o),padding=Math.ceil(Math.max(2,(o.width||8)/2+1));
+      const left=Math.max(0,Math.floor(bounds.x-padding)),top=Math.max(0,Math.floor(bounds.y-padding));
+      const right=Math.min(canvas.width,Math.ceil(bounds.x+bounds.w+padding)),bottom=Math.min(canvas.height,Math.ceil(bounds.y+bounds.h+padding));
+      if(right<=left||bottom<=top)return;
+      const cropped=document.createElement('canvas');cropped.width=right-left;cropped.height=bottom-top;
+      const croppedContext=cropped.getContext('2d');croppedContext.translate(-left,-top);
+      drawShapeBase(croppedContext,{...o,clipMaskCanvas:null,clipMaskData:null},ghost,ghostMode,ghostOpacity,ghostColor,inheritedOpacity,layerOverride);
+      croppedContext.setTransform(1,0,0,1,0,0);croppedContext.globalCompositeOperation='destination-in';croppedContext.drawImage(o.clipMaskCanvas,-left,-top);
+      c.drawImage(cropped,left,top);return
+    }
     c.save();const bounds=objectBounds(o),cx=bounds.x+bounds.w/2,cy=bounds.y+bounds.h/2;
     if(o.rotation)c.translate(cx,cy),c.rotate(o.rotation*Math.PI/180),c.translate(-cx,-cy);
     const effectiveLayer=layerOverride??o.layer,layerOpacity=layerOpacityById.get(effectiveLayer)??100;
-    c.globalAlpha=inheritedOpacity*(o.opacity??100)/100*layerOpacity/100*(ghost?ghostOpacity:1);c.lineWidth=o.width||2;c.strokeStyle=ghost&&ghostMode!=='normal'?ghostColor:(o.stroke||'#24242a');setObjectFill(c,o,ghost,ghostMode,ghostColor);c.lineCap='round';c.lineJoin='round';
+    c.globalAlpha=inheritedOpacity*(o.opacity??100)/100*layerOpacity/100*(ghost?ghostOpacity:1);const objectAlpha=c.globalAlpha;c.lineWidth=o.width||2;c.strokeStyle=ghost&&ghostMode!=='normal'?ghostColor:(o.stroke||'#24242a');setObjectFill(c,o,ghost,ghostMode,ghostColor);c.lineCap='round';c.lineJoin='round';
     c.setLineDash(o.dash==='dashed'?[9,6]:o.dash==='dotted'?[2,5]:[]);
     if(o.filter)c.filter=o.filter;
     if(!ghost&&o.shadowEnabled===true){c.shadowColor=o.shadowColor||settings.shadow_color||'#20202a';c.shadowBlur=12;c.shadowOffsetX=4;c.shadowOffsetY=4}
@@ -632,9 +814,45 @@
       (Array.isArray(o.children)?o.children:[]).forEach(child=>drawShape(c,child,ghost,ghostMode,ghostOpacity,ghostColor,childOpacity,effectiveLayer));
       c.restore();return
     }
-    if(o.type==='stroke'||o.type==='eraser'||o.type==='blur'){if(o.type!=='stroke'||(o.strokeEnabled!==false&&o.width>0)){const points=o.points||[];c.strokeStyle=o.stroke;c.lineCap='round';c.lineJoin='round';if(o.pressureEnabled&&points.length>1){for(let i=1;i<points.length;i++){c.beginPath();c.moveTo(points[i-1].x,points[i-1].y);c.lineTo(points[i].x,points[i].y);c.lineWidth=(o.width||8)*Math.max(.08,((points[i-1].pressure??1)+(points[i].pressure??1))/2);c.stroke()}}else if(points.length){c.beginPath();points.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));if(points.length===1)c.lineTo(points[0].x+.01,points[0].y+.01);c.lineWidth=o.width||8;c.stroke()}}c.restore();return}
-    if(o.type==='image'){let image=imageCache.get(o.src);if(!image){image=new Image();image.onload=()=>{clearRenderCaches();render()};image.src=o.src;imageCache.set(o.src,image)}if(image.complete)c.drawImage(image,o.x,o.y,o.x2-o.x,o.y2-o.y);c.restore();return}
-    if(o.type==='text'){c.font=`${o.textSize||36}px Manrope, sans-serif`;c.textBaseline='top';if(o.fillEnabled!==false)setObjectFill(c,o,ghost,ghostMode,ghostColor);c.save();c.translate(o.x,o.y);c.scale(Math.max(.01,Number(o.textScaleX)||1),1);if(o.fillEnabled!==false)c.fillText(o.text||'Текст',0,0);if(o.strokeEnabled!==false&&o.width>0)c.strokeText(o.text||'Текст',0,0);c.restore();c.restore();return}
+    if(o.type==='stroke'||o.type==='eraser'||o.type==='blur'){if(o.type!=='stroke'||(o.strokeEnabled!==false&&o.width>0)){if(o.type==='stroke')c.globalAlpha*=Math.max(0,Math.min(100,Number(o.strokeOpacity??100)))/100;const points=o.points||[];c.strokeStyle=o.stroke;c.lineCap='round';c.lineJoin='round';if(o.pressureEnabled&&points.length>1){for(let i=1;i<points.length;i++){c.beginPath();c.moveTo(points[i-1].x,points[i-1].y);c.lineTo(points[i].x,points[i].y);c.lineWidth=(o.width||8)*Math.max(.08,((points[i-1].pressure??1)+(points[i].pressure??1))/2);c.stroke()}}else if(points.length){c.beginPath();points.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));if(points.length===1)c.lineTo(points[0].x+.01,points[0].y+.01);c.lineWidth=o.width||8;c.stroke()}}c.restore();return}
+    if(o.type==='image'){
+      const image=getCachedImage(o.src);
+      if(image.complete&&image.naturalWidth){c.drawImage(getAdjustedImage(image,o),o.x,o.y,o.x2-o.x,o.y2-o.y);drawImageCloneStrokes(c,o)}
+      c.restore();return
+    }
+    if(o.type==='video'){
+      const video=!ghost?timelineMediaPlayers.get(o.id):null;
+      if(video?.readyState>=2&&video.videoWidth&&video.videoHeight){c.drawImage(video,o.x,o.y,o.x2-o.x,o.y2-o.y);c.restore();return}
+      c.fillStyle='#20222c';c.fillRect(o.x,o.y,o.x2-o.x,o.y2-o.y);c.fillStyle='#f0a36c';c.beginPath();const cx=(o.x+o.x2)/2,cy=(o.y+o.y2)/2;c.moveTo(cx-24,cy-32);c.lineTo(cx+36,cy);c.lineTo(cx-24,cy+32);c.closePath();c.fill();c.fillStyle='#d7d8df';c.font='18px Manrope';c.fillText(o.name||'Видео',o.x+12,o.y+28);c.restore();return
+    }
+    if(o.type==='audio'){
+      const x=Math.min(o.x,o.x2),y=Math.min(o.y,o.y2),w=Math.abs(o.x2-o.x),h=Math.abs(o.y2-o.y),center=y+h/2;
+      c.fillStyle='#292c36';c.fillRect(x,y,w,h);
+      const waveform=audioWaveforms.get(o.id),peaks=waveform?.source===o.src?waveform.peaks:null;
+      c.beginPath();
+      if(Array.isArray(peaks)&&peaks.length){
+        const bars=Math.max(1,Math.min(128,Math.floor(w/2))),step=w/bars;
+        c.strokeStyle='#efa36c';c.lineWidth=Math.max(.75,Math.min(1.5,step*.7));
+        for(let index=0;index<bars;index++){
+          const first=Math.floor(index*peaks.length/bars),last=Math.max(first+1,Math.floor((index+1)*peaks.length/bars));
+          let amplitude=0;
+          for(let sample=first;sample<last;sample++)amplitude=Math.max(amplitude,peaks[sample]);
+          const halfHeight=Math.max(1,amplitude*h*.44),px=x+(index+.5)*step;
+          c.moveTo(px,center-halfHeight);c.lineTo(px,center+halfHeight)
+        }
+        c.stroke()
+      }else{
+        c.strokeStyle='#616875';c.lineWidth=1;c.moveTo(x+6,center);c.lineTo(x+w-6,center);c.stroke();
+        const state=waveform?.source===o.src?waveform.state:'';
+        const label=state==='loading'?'Анализ аудиоволны…':state==='limit'?'Аудиоволна недоступна (лимит 4 МиБ / 60 с)':state==='unsupported'?'Web Audio API недоступен':state==='error'?'Не удалось построить аудиоволну':'Аудио';
+        c.fillStyle='#c1c4cc';c.font=`${Math.max(8,Math.min(11,h*.16))}px 'DM Sans',sans-serif`;c.textBaseline='top';c.fillText(label,x+8,y+6,Math.max(0,w-16))
+      }
+      c.restore();return
+    }
+    if(o.type==='model3d'){
+      drawModel3d(c,o,ghost,ghostMode,ghostColor);c.restore();return
+    }
+    if(o.type==='text'){c.font=`${o.textSize||36}px Manrope, sans-serif`;c.textBaseline='top';if(o.fillEnabled!==false)setObjectFill(c,o,ghost,ghostMode,ghostColor);c.save();c.translate(o.x,o.y);c.scale(Math.max(.01,Number(o.textScaleX)||1),1);if(o.fillEnabled!==false){c.globalAlpha=objectAlpha*Math.max(0,Math.min(100,Number(o.fillOpacity??100)))/100;c.fillText(o.text||'Текст',0,0)}if(o.strokeEnabled!==false&&o.width>0){c.globalAlpha=objectAlpha*Math.max(0,Math.min(100,Number(o.strokeOpacity??100)))/100;c.strokeText(o.text||'Текст',0,0)}c.restore();c.restore();return}
     c.beginPath();
     const x=Math.min(o.x,o.x2),y=Math.min(o.y,o.y2),w=Math.abs(o.x2-o.x),h=Math.abs(o.y2-o.y);
     if(o.type==='rect'||o.type==='roundrect'){
@@ -643,9 +861,24 @@
     }
     else if(o.type==='ellipse')c.ellipse((o.x+o.x2)/2,(o.y+o.y2)/2,w/2,h/2,0,0,Math.PI*2);
     else if(o.type==='line'){c.moveTo(o.x,o.y);c.lineTo(o.x2,o.y2)}
+    else if(o.type==='polygon'&&polygonRings(o).length){
+      polygonRings(o).forEach(ring=>{
+        if(!ring.length)return;
+        c.moveTo(ring[0].x,ring[0].y);
+        for(let index=0;index<ring.length;index++){
+          const start=ring[index],end=ring[(index+1)%ring.length];
+          if(start.outHandle||end.inHandle)c.bezierCurveTo(
+            start.x+(start.outHandle?.x||0),start.y+(start.outHandle?.y||0),
+            end.x+(end.inHandle?.x||0),end.y+(end.inHandle?.y||0),end.x,end.y
+          );
+          else c.lineTo(end.x,end.y)
+        }
+        c.closePath()
+      })
+    }
     else if(o.type==='triangle'||o.type==='polygon'||o.type==='star'){let sides=o.type==='triangle'?3:o.type==='star'?10:6;let cx=(o.x+o.x2)/2,cy=(o.y+o.y2)/2,rx=w/2,ry=h/2;for(let i=0;i<sides;i++){let a=-Math.PI/2+i*Math.PI*2/sides,r=o.type==='star'&&i%2===1?.43:1,px=cx+Math.cos(a)*rx*r,py=cy+Math.sin(a)*ry*r;i?c.lineTo(px,py):c.moveTo(px,py)}c.closePath()}
-    if(o.type!=='line'&&o.fillEnabled!==false&&o.fill&&o.fill!=='transparent')c.fill();
-    if(o.strokeEnabled!==false&&o.stroke&&o.width>0)c.stroke();
+    if(o.type!=='line'&&o.fillEnabled!==false&&o.fill&&o.fill!=='transparent'){c.globalAlpha=objectAlpha*Math.max(0,Math.min(100,Number(o.fillOpacity??100)))/100;c.fill(o.type==='polygon'?'evenodd':'nonzero')}
+    if(o.strokeEnabled!==false&&o.stroke&&o.width>0){c.globalAlpha=objectAlpha*Math.max(0,Math.min(100,Number(o.strokeOpacity??100)))/100;c.stroke()}
     c.restore();
   }
   function drawShape(c,o,ghost=false,ghostMode='normal',ghostOpacity=.15,ghostColor='',inheritedOpacity=1,layerOverride=null){
@@ -691,6 +924,116 @@
     }
     c.restore()
   }
+  function makeBrushMaskObject(object){
+    const copy=JSON.parse(JSON.stringify(object));
+    copy.layer='__brush-mask';copy.opacity=100;copy.shadowEnabled=false;delete copy.shadowColor;delete copy.filter;delete copy.blurEffects;
+    if(copy.type==='group')copy.children=(Array.isArray(copy.children)?copy.children:[]).map(makeBrushMaskObject);
+    else if(['rect','roundrect','ellipse','triangle','polygon','star','text'].includes(copy.type)){
+      copy.fill='#ffffff';copy.fillEnabled=true;copy.fillGradient=undefined;copy.strokeEnabled=false;copy.width=0
+    }else if(copy.type==='image'){
+      copy.strokeEnabled=false;copy.width=0
+    }else{
+      copy.stroke='#ffffff';copy.fillEnabled=false
+    }
+    return copy
+  }
+  function pixelColorDistanceSquared(data,index,red,green,blue){
+    const offset=index*4,dr=data[offset]-red,dg=data[offset+1]-green,db=data[offset+2]-blue;
+    return dr*dr+dg*dg+db*db
+  }
+  function floodFillColorRegion(data,width,height,startX,startY,tolerance=36,connectDiagonals=false){
+    if(startX<0||startY<0||startX>=width||startY>=height)return null;
+    const size=width*height,startIndex=startY*width+startX,seedIndex=startIndex*4;
+    const seedR=data[seedIndex],seedG=data[seedIndex+1],seedB=data[seedIndex+2];
+    const toleranceSquared=tolerance*tolerance*3,visited=new Uint8Array(size),stack=new Uint32Array(size);
+    const matches=index=>pixelColorDistanceSquared(data,index,seedR,seedG,seedB)<=toleranceSquared;
+    let stackLength=0,regionSize=0,minX=width,minY=height,maxX=-1,maxY=-1;
+    let touchesTop=false,touchesBottom=false,touchesLeft=false,touchesRight=false;
+    stack[stackLength++]=startIndex;visited[startIndex]=1;
+    while(stackLength){
+      const index=stack[--stackLength],x=index%width,y=(index/width)|0;
+      regionSize++;minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+      if(x===0)touchesLeft=true;if(x===width-1)touchesRight=true;if(y===0)touchesTop=true;if(y===height-1)touchesBottom=true;
+      if(connectDiagonals){
+        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+          if(!dx&&!dy)continue;
+          const nx=x+dx,ny=y+dy;
+          if(nx<0||nx>=width||ny<0||ny>=height)continue;
+          const neighbor=ny*width+nx;
+          if(!visited[neighbor]&&matches(neighbor)){visited[neighbor]=1;stack[stackLength++]=neighbor}
+        }
+      }else{
+        if(x>0&&!visited[index-1]&&matches(index-1)){visited[index-1]=1;stack[stackLength++]=index-1}
+        if(x<width-1&&!visited[index+1]&&matches(index+1)){visited[index+1]=1;stack[stackLength++]=index+1}
+        if(y>0&&!visited[index-width]&&matches(index-width)){visited[index-width]=1;stack[stackLength++]=index-width}
+        if(y<height-1&&!visited[index+width]&&matches(index+width)){visited[index+width]=1;stack[stackLength++]=index+width}
+      }
+    }
+    return {visited,regionSize,minX,minY,maxX,maxY,touchesTop,touchesBottom,touchesLeft,touchesRight,seedR,seedG,seedB}
+  }
+  function closedRegionBrushMask(point){
+    const width=canvas.width,height=canvas.height,size=width*height,startX=Math.floor(point.x),startY=Math.floor(point.y);
+    if(startX<0||startY<0||startX>=width||startY>=height)throw new Error('Начните мазок внутри холста');
+    const frameObjects=currentObjects().filter(object=>layers.find(layer=>layer.id===object.layer)?.visible!==false);
+    const scene=document.createElement('canvas');scene.width=width;scene.height=height;
+    const sceneContext=scene.getContext('2d',{willReadFrequently:true});
+    sceneContext.fillStyle=settings.background_color||'#fbfaf7';sceneContext.fillRect(0,0,width,height);
+    renderFrameObjects(sceneContext,frameObjects);
+    const pixels=sceneContext.getImageData(0,0,width,height).data,region=floodFillColorRegion(pixels,width,height,startX,startY,36,true);
+    if(!region||region.regionSize<16)throw new Error('В этой точке нет замкнутой области');
+    if(region.touchesTop||region.touchesBottom||region.touchesLeft||region.touchesRight||region.regionSize>size*.85)throw new Error('Область открыта или касается края холста — замкните контур');
+    const mask=document.createElement('canvas');mask.width=width;mask.height=height;
+    const maskContext=mask.getContext('2d'),imageData=maskContext.createImageData(width,height);
+    for(let index=0;index<size;index++)if(region.visited[index])imageData.data[index*4+3]=255;
+    maskContext.putImageData(imageData,0,0);return mask
+  }
+  function createBrushClipMask(point){
+    const width=canvas.width,height=canvas.height,source=settings.brush_mask_source;
+    const mask=document.createElement('canvas');mask.width=width;mask.height=height;
+    const maskContext=mask.getContext('2d',{willReadFrequently:true});
+    if(source==='selected_shape'){
+      const selection=currentObjects().filter(object=>selectedIds.has(object.id));
+      if(!selection.length)throw new Error('Сначала выделите фигуру для ограничения кисти');
+      selection.forEach(object=>drawShapeBase(maskContext,makeBrushMaskObject(object)))
+    }else if(source==='closed_lines'){
+      const region=closedRegionBrushMask(point);maskContext.drawImage(region,0,0)
+    }else if(source==='layer_alpha'){
+      const layerId=settings.brush_mask_layer||activeLayer,layer=layers.find(item=>item.id===layerId);
+      if(!layer||layer.visible===false)throw new Error('Выберите видимый слой-маску');
+      const items=currentObjects().filter(object=>object.layer===layerId);
+      if(!items.length)throw new Error('На выбранном слое-маске нет объектов');
+      maskContext.drawImage(getLayerBitmap(currentFrame,layerId,items,false,'normal',1,''))
+    }else throw new Error('Неизвестный источник маски кисти');
+    const pixels=maskContext.getImageData(0,0,width,height);
+    let hasMask=false;
+    for(let offset=3;offset<pixels.data.length;offset+=4){
+      const alpha=pixels.data[offset];
+      if(alpha>0)hasMask=true;
+      pixels.data[offset]=settings.brush_mode==='outside'?255-alpha:alpha
+    }
+    if(!hasMask)throw new Error('Источник маски пуст');
+    maskContext.putImageData(pixels,0,0);
+    const dataUrl=mask.toDataURL('image/png');
+    if(dataUrl.length>12000000)throw new Error('Маска слишком велика для сохранения мазка');
+    return {canvas:mask,dataUrl}
+  }
+  function rasterizeClippedStroke(stroke){
+    const bounds=objectBounds(stroke),padding=Math.ceil(Math.max(2,(stroke.width||8)/2+1));
+    const left=Math.max(0,Math.floor(bounds.x-padding)),top=Math.max(0,Math.floor(bounds.y-padding));
+    const right=Math.min(canvas.width,Math.ceil(bounds.x+bounds.w+padding)),bottom=Math.min(canvas.height,Math.ceil(bounds.y+bounds.h+padding));
+    const width=right-left,height=bottom-top;
+    if(width<1||height<1)throw new Error('Мазок находится за пределами холста');
+    const output=document.createElement('canvas');output.width=width;output.height=height;
+    const outputContext=output.getContext('2d');
+    outputContext.translate(-left,-top);
+    drawShapeBase(outputContext,{...stroke,layer:'__brush-raster',opacity:100,clipMaskCanvas:null,clipMaskData:null});
+    outputContext.setTransform(1,0,0,1,0,0);
+    outputContext.globalCompositeOperation='destination-in';
+    outputContext.drawImage(stroke.clipMaskCanvas,-left,-top);
+    const src=output.toDataURL('image/png');
+    if(src.length>12000000)throw new Error('Мазок слишком велик для сохранения после ограничения');
+    return {id:stroke.id,type:'image',src,x:left,y:top,x2:right,y2:bottom,opacity:stroke.opacity??100,strokeEnabled:false,width:0,layer:stroke.layer,frame:stroke.frame}
+  }
   function renderFrameObjects(targetCtx,frameObjects,previewObject=null,ghost=false,ghostMode='normal',ghostOpacity=.15,ghostColor='',frame=currentFrame){
     const layerOrder=new Map(layers.map((layer,index)=>[layer.id,index])),groups=new Map();
     const ordered=[...frameObjects].sort((a,b)=>(layerOrder.get(b.layer)??-1)-(layerOrder.get(a.layer)??-1));
@@ -724,6 +1067,7 @@
   }
   function render(syncControls=true){
     if(pendingCanvasRender!==null){cancelAnimationFrame(pendingCanvasRender);pendingCanvasRender=null}
+    syncTimelineMedia(currentFrame,playing);
     ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle=settings.background_color||'#fbfaf7';ctx.fillRect(0,0,canvas.width,canvas.height);drawGrid();
     if(onion){
       const mode=settings.onion_mode||'normal',count=Number(settings.onion_frames)||2;
@@ -739,6 +1083,37 @@
       blurStroke.points.slice(1).forEach(point=>ctx.lineTo(point.x,point.y));
       if(blurStroke.points.length===1)ctx.lineTo(blurStroke.points[0].x+.01,blurStroke.points[0].y+.01);
       ctx.strokeStyle='rgba(22,119,210,.7)';ctx.lineWidth=Math.max(1,Number($('brushSize').value)||8);ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();ctx.restore()
+    }
+    if(tool==='cloneStamp'&&cloneStampSource){
+      const sourceImage=objects.find(object=>object.id===cloneStampSource.imageId&&object.src===cloneStampSource.source);
+      if(sourceImage){
+        const sourcePosition=imageWorldPoint(sourceImage,cloneStampSource),radius=Math.max(1,Number($('brushSize').value)||8)/2;
+        ctx.save();ctx.strokeStyle='#52d4c3';ctx.fillStyle='rgba(22,119,210,.25)';ctx.lineWidth=1.5;
+        ctx.beginPath();ctx.arc(sourcePosition.x,sourcePosition.y,radius,0,Math.PI*2);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(sourcePosition.x-5,sourcePosition.y);ctx.lineTo(sourcePosition.x+5,sourcePosition.y);ctx.moveTo(sourcePosition.x,sourcePosition.y-5);ctx.lineTo(sourcePosition.x,sourcePosition.y+5);ctx.stroke();ctx.restore()
+      }
+    }
+    if(cloneStampStroke?.worldPoints.length){
+      const points=cloneStampStroke.worldPoints,last=points[points.length-1],radius=cloneStampStroke.brushSize/2;
+      ctx.save();ctx.strokeStyle='rgba(82,212,195,.55)';ctx.lineWidth=cloneStampStroke.brushSize;ctx.lineCap='round';ctx.lineJoin='round';
+      ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);points.slice(1).forEach(point=>ctx.lineTo(point.x,point.y));
+      if(points.length===1)ctx.lineTo(points[0].x+.01,points[0].y+.01);ctx.stroke();
+      ctx.strokeStyle='#52d4c3';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(last.x,last.y,radius,0,Math.PI*2);ctx.stroke();ctx.restore()
+    }
+    if(quickSelection?.points.length){
+      const points=quickSelection.points,size=Math.max(10,Math.min(200,Number(settings.quick_selection_size)||48));
+      ctx.save();ctx.beginPath();
+      if(points.length===1)ctx.arc(points[0].x,points[0].y,size/2,0,Math.PI*2);
+      else{ctx.moveTo(points[0].x,points[0].y);points.slice(1).forEach(point=>ctx.lineTo(point.x,point.y))}
+      ctx.strokeStyle='rgba(22,119,210,.65)';ctx.fillStyle='rgba(22,119,210,.16)';ctx.lineWidth=size;ctx.lineCap='round';ctx.lineJoin='round';
+      if(points.length===1)ctx.fill();else ctx.stroke();
+      ctx.setLineDash([4,3]);ctx.strokeStyle='#1677d2';ctx.lineWidth=1.5;ctx.stroke();ctx.restore()
+    }
+    if(smartSplitStroke?.points.length){
+      const points=smartSplitStroke.points,size=Math.max(4,Math.min(100,Number(settings.smart_split_size)||24));
+      ctx.save();ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);points.slice(1).forEach(point=>ctx.lineTo(point.x,point.y));
+      if(points.length===1)ctx.lineTo(points[0].x+.01,points[0].y+.01);
+      ctx.strokeStyle='rgba(225,91,66,.72)';ctx.lineWidth=size;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();ctx.setLineDash([5,4]);ctx.strokeStyle='#a93f32';ctx.lineWidth=1.5;ctx.stroke();ctx.restore()
     }
     for(const id of (selectedIds.size?selectedIds:(selectedId?[selectedId]:[]))){
       const o=objects.find(x=>x.id===id)||currentObjects().find(x=>x.id===id);
@@ -760,12 +1135,225 @@
     }
     canvas.title=selectedIds.size?'↶ и ↷ поворачивают выделение на 15°. Перетаскивайте ↻ для свободного поворота.':'';
     if(marquee){ctx.save();ctx.setLineDash([5,4]);ctx.strokeStyle='#1677d2';ctx.fillStyle='rgba(22,119,210,.10)';const x=Math.min(marquee.start.x,marquee.end.x),y=Math.min(marquee.start.y,marquee.end.y),w=Math.abs(marquee.end.x-marquee.start.x),h=Math.abs(marquee.end.y-marquee.start.y);ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);ctx.restore()}
-    if(lassoSelection?.points.length){ctx.save();ctx.beginPath();ctx.moveTo(lassoSelection.points[0].x,lassoSelection.points[0].y);lassoSelection.points.slice(1).forEach(point=>ctx.lineTo(point.x,point.y));if(lassoSelection.points.length>2){ctx.closePath();ctx.fillStyle='rgba(22,119,210,.10)';ctx.fill()}ctx.setLineDash([5,4]);ctx.strokeStyle='#1677d2';ctx.lineWidth=1.5;ctx.stroke();ctx.restore()}
+    if(lassoSelection?.points.length){
+      const {points,polygon,cursor}=lassoSelection;
+      ctx.save();ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);points.slice(1).forEach(point=>ctx.lineTo(point.x,point.y));
+      if(polygon&&cursor)ctx.lineTo(cursor.x,cursor.y);
+      if(points.length>2){ctx.closePath();ctx.fillStyle='rgba(22,119,210,.10)';ctx.fill()}
+      ctx.setLineDash([5,4]);ctx.strokeStyle='#1677d2';ctx.lineWidth=1.5;ctx.stroke();ctx.restore()
+    }
+    if(nodeEditObjectId){
+      const nodeObject=objects.find(object=>object.id===nodeEditObjectId);
+      if(nodeObject&&polygonRings(nodeObject).length){
+        ctx.save();polygonNodeRefs(nodeObject).forEach(({point},index)=>{
+          ctx.beginPath();ctx.arc(point.x,point.y,index===nodeEditIndex?7:5,0,Math.PI*2);
+          ctx.fillStyle=index===nodeEditIndex?'#efa36c':'#ffffff';ctx.fill();ctx.strokeStyle='#1677d2';ctx.lineWidth=2;ctx.stroke()
+        });
+        const selectedNode=polygonNodeRefs(nodeObject)[nodeEditIndex];
+        if(selectedNode){
+          const {point}=selectedNode;
+          for(const key of ['inHandle','outHandle']){
+            const handle=point[key];if(!handle)continue;
+            const control={x:point.x+handle.x,y:point.y+handle.y};
+            ctx.beginPath();ctx.moveTo(point.x,point.y);ctx.lineTo(control.x,control.y);ctx.strokeStyle='#62b8a5';ctx.lineWidth=1.5;ctx.stroke();
+            ctx.beginPath();ctx.arc(control.x,control.y,5,0,Math.PI*2);ctx.fillStyle='#62b8a5';ctx.fill();ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5;ctx.stroke()
+          }
+        }
+        ctx.restore()
+      }
+    }
     if(syncControls){syncCornerRadiusControl();syncSelectionPropertyControls();syncSelectionFillControls();syncColors()}
+  }
+  let mediaPreviewObjectId=null,mediaPreviewSource=null,mediaPreviewType=null;
+  $('audioPreview').onerror=()=>notify('Не удалось воспроизвести выбранное аудио: формат или кодек не поддерживается браузером');
+  $('videoPreview').onerror=()=>notify('Не удалось воспроизвести выбранное видео: формат или кодек не поддерживается браузером');
+  function clearTimelineMediaPlayers(){
+    timelineMediaPlayers.forEach(player=>{player.pause();player.removeAttribute('src');player.load()});
+    timelineMediaPlayers.clear();audioWaveforms.clear();audioWaveformJobs.clear()
+  }
+  function ensureAudioWaveform(object,player){
+    if(object.type!=='audio'||typeof object.src!=='string')return;
+    const source=object.src,cached=audioWaveforms.get(object.id),existingJob=audioWaveformJobs.get(object.id);
+    if(cached?.source===source||existingJob?.source===source)return;
+    const update=(state,peaks=null)=>{
+      if(!objects.includes(object)||object.src!==source)return;
+      audioWaveforms.set(object.id,{source,state,peaks});
+      clearRenderCaches();
+      if(isMediaOnFrame(object,currentFrame))render(false)
+    };
+    const AudioContextConstructor=window.AudioContext||window.webkitAudioContext;
+    if(typeof AudioContextConstructor!=='function'){
+      update('unsupported');return
+    }
+    if(!source.startsWith('data:audio/')||source.length>MAX_WAVEFORM_SOURCE_CHARS||!Number.isFinite(player.duration)||player.duration>MAX_WAVEFORM_DURATION_SECONDS){
+      update('limit');return
+    }
+    audioWaveforms.set(object.id,{source,state:'loading'});
+    clearRenderCaches();
+    if(isMediaOnFrame(object,currentFrame))render(false);
+    const job=Promise.resolve().then(async()=>{
+      let context=null;
+      try{
+        context=new AudioContextConstructor();
+        const separator=source.indexOf(','),header=separator>=0?source.slice(0,separator):'';
+        if(!/^data:audio\/[^,]*;base64$/i.test(header))throw new Error('Audio source is not a base64 data URL');
+        const base64=source.slice(separator+1),binary=atob(base64);
+        if(binary.length>MAX_WAVEFORM_DECODE_BYTES){update('limit');return}
+        const encoded=new Uint8Array(binary.length);
+        for(let index=0;index<binary.length;index++)encoded[index]=binary.charCodeAt(index);
+        const decoded=await context.decodeAudioData(encoded.buffer);
+        if(decoded.duration>MAX_WAVEFORM_DURATION_SECONDS){update('limit');return}
+        const channels=Array.from({length:decoded.numberOfChannels},(_,index)=>decoded.getChannelData(index));
+        update('ready',FloxMediaWaveform.peaksFromChannels(channels,128))
+      }catch(error){
+        update('error');console.warn(`Could not create audio waveform for ${object.name||object.id}`,error)
+      }finally{
+        if(context&&context.state!=='closed'){
+          try{await context.close()}catch(error){console.warn('Could not close the temporary waveform AudioContext',error)}
+        }
+        if(audioWaveformJobs.get(object.id)?.promise===job)audioWaveformJobs.delete(object.id)
+      }
+    });
+    audioWaveformJobs.set(object.id,{source,promise:job})
+  }
+  function ensureTimelineMediaPlayer(object){
+    let player=timelineMediaPlayers.get(object.id);
+    if(player&&player.floxSource===object.src)return player;
+    if(player){player.pause();player.removeAttribute('src');player.load()}
+    player=document.createElement(object.type==='audio'?'audio':'video');
+    player.preload='auto';player.playsInline=true;player.floxSource=object.src;
+    player.onloadedmetadata=()=>{
+      if(!objects.includes(object)||!Number.isFinite(player.duration)||player.duration<=0)return;
+      const maximum=Math.max(1,5000-object.frame+1),durationFrames=Math.max(1,Math.min(maximum,Math.ceil(player.duration*(Number(settings.timeline_fps)||12))));
+      if(object.durationFrames!==durationFrames){
+        snapshot();object.durationFrames=durationFrames;frameCount=Math.max(frameCount,object.frame+durationFrames-1);
+        syncTimelineControls();finishChange()
+      }
+      if(object.type==='audio')ensureAudioWaveform(object,player)
+    };
+    player.onloadeddata=()=>{if(object.type==='video')render(false)};
+    player.onseeked=()=>{if(object.type==='video'&&!playing&&isMediaOnFrame(object,currentFrame))render(false)};
+    player.onerror=()=>{
+      if(!objects.includes(object))return;
+      console.error(`Timeline ${object.type} could not be decoded`,player.error);
+      if(!player.floxErrorReported){player.floxErrorReported=true;notify(`Не удалось декодировать ${object.type==='audio'?'аудио':'видео'}клип «${object.name||''}»`)}
+    };
+    timelineMediaPlayers.set(object.id,player);
+    player.src=object.src;player.load();
+    return player
+  }
+  function syncTimelineMedia(frame=currentFrame,shouldPlay=playing){
+    const fps=Math.max(1,Number(settings.timeline_fps)||12),speed=Math.max(.1,Number(settings.playback_speed)||1);
+    for(const object of objects.filter(isTimelineMedia)){
+      const active=isMediaOnFrame(object,frame),existing=timelineMediaPlayers.get(object.id);
+      if(!shouldPlay&&!active){
+        if(existing?.paused===false)existing.pause();
+        continue
+      }
+      const player=existing||ensureTimelineMediaPlayer(object);
+      const desired=Math.max(0,(frame-object.frame)/fps);
+      player.playbackRate=speed;
+      player.volume=FloxMediaAudio.effectiveVolumeAtFrame(object,frame)/100;
+      player.muted=!active;
+      if(shouldPlay){
+        if(player.readyState>=1){
+          const target=active?desired:0,drift=Math.abs(player.currentTime-target);
+          if(drift>Math.max(.18,2/fps))player.currentTime=target
+        }
+        if(player.paused&&!player.floxPlayRejected){
+          const attempt=player.play();
+          if(attempt&&typeof attempt.catch==='function')attempt.catch(error=>{
+            player.floxPlayRejected=true;
+            console.warn(`Timeline ${object.type} playback was blocked`,error);
+            notify('Браузер заблокировал воспроизведение медиа. Нажмите ▶ ещё раз.')
+          })
+        }
+      }else{
+        player.pause();
+        if(active&&player.readyState>=1&&Math.abs(player.currentTime-desired)>.04)player.currentTime=desired
+      }
+    }
+  }
+  function syncMediaPreview(selection){
+    const item=selection.length===1&&['audio','video'].includes(selection[0].type)?selection[0]:null;
+    const audio=$('audioPreview'),video=$('videoPreview'),section=$('mediaPreviewSection');
+    if(!item||typeof item.src!=='string'||item.src.length>50000000||!item.src.startsWith(`data:${item.type}/`)){
+      section.classList.add('hidden');
+      if(mediaPreviewObjectId){
+        audio.pause();video.pause();audio.removeAttribute('src');video.removeAttribute('src');audio.load();video.load();
+        mediaPreviewObjectId=null;mediaPreviewSource=null;mediaPreviewType=null
+      }
+      return
+    }
+    section.classList.remove('hidden');
+    const player=item.type==='audio'?audio:video;
+    audio.classList.toggle('hidden',item.type!=='audio');video.classList.toggle('hidden',item.type!=='video');
+    if(mediaPreviewObjectId!==item.id||mediaPreviewSource!==item.src||mediaPreviewType!==item.type){
+      audio.pause();video.pause();audio.removeAttribute('src');video.removeAttribute('src');
+      player.src=item.src;player.load();
+      mediaPreviewObjectId=item.id;mediaPreviewSource=item.src;mediaPreviewType=item.type
+    }
+  }
+  function syncMediaClipControls(selection){
+    const media=selection.length===1&&isTimelineMedia(selection[0])?selection[0]:null;
+    const editableMedia=media&&!media.locked&&!layers.find(layer=>layer.id===media.layer)?.locked?media:null;
+    const start=$('mediaClipStart'),duration=$('mediaClipDuration'),volume=$('mediaClipVolume'),fadeIn=$('mediaClipFadeIn'),fadeOut=$('mediaClipFadeOut');
+    const addKey=$('addAudioVolumeKeyframe'),removeKey=$('removeAudioVolumeKeyframe'),automationState=$('mediaVolumeAutomationState');
+    [start,duration,volume,fadeIn,fadeOut].forEach(control=>{control.disabled=!editableMedia});
+    if(!media)return;
+    if(document.activeElement!==start)start.value=String(media.frame);
+    if(document.activeElement!==duration)duration.value=String(Math.max(1,Number(media.durationFrames)||1));
+    if(document.activeElement!==fadeIn)fadeIn.value=String(media.audioFadeInFrames??0);
+    if(document.activeElement!==fadeOut)fadeOut.value=String(media.audioFadeOutFrames??0);
+    const inClip=isMediaOnFrame(media,currentFrame),volumeKeyframes=media.audioVolumeKeyframes||[];
+    if(document.activeElement!==volume)volume.value=String(Math.round(inClip?FloxMediaAudio.volumeAtFrame(media,currentFrame):Number(media.audioVolume??100)));
+    const keyAtFrame=volumeKeyframes.some(keyframe=>keyframe.frame===currentFrame);
+    addKey.disabled=!editableMedia||!inClip;
+    removeKey.disabled=!editableMedia||!inClip||!keyAtFrame;
+    addKey.textContent=keyAtFrame?'Обновить ключ громкости':'Добавить ключ громкости';
+    automationState.textContent=`Автоматизация: ${volumeKeyframes.length} ключ(ей) · fade ${media.audioFadeInFrames??0}/${media.audioFadeOutFrames??0} кадров${inClip?` · кадр ${currentFrame}`:''}`
+  }
+  function syncImageRetouchControls(selection){
+    const panel=$('imageRetouchControls'),images=selection.filter(object=>object.type==='image'&&typeof object.src==='string'&&object.src.startsWith('data:image/'));
+    panel.classList.toggle('hidden',images.length===0);
+    $('resetImageClone').disabled=!images.some(object=>Array.isArray(object.cloneStrokes)&&object.cloneStrokes.length);
+    const luts=images.map(object=>object.imageLut),firstLut=luts[0];
+    $('resetImageLut').disabled=!luts.some(Boolean);
+    const lutDimensions=firstLut?[firstLut.size1D?`${firstLut.size1D}¹`:null,firstLut.size?`${firstLut.size}³`:null].filter(Boolean).join(' + '):'';
+    $('imageLutStatus').textContent=!firstLut?'LUT не загружен'
+      :luts.every(lut=>lut===firstLut)?`LUT: ${firstLut.title||'без названия'} · ${lutDimensions}`
+      :'У выбранных изображений разные LUT';
+    panel.querySelectorAll('[data-image-adjustment]').forEach(control=>{
+      if(document.activeElement===control)return;
+      const values=images.map(object=>window.FloxImageAdjustments.valueOf(object.imageAdjustments||{},control.dataset.imageAdjustment));
+      control.value=values.length&&values.every(value=>value===values[0])?String(values[0]):String(window.FloxImageAdjustments.defaults[control.dataset.imageAdjustment])
+    })
+  }
+  function syncModel3dControls(selection){
+    const models=selection.filter(object=>object.type==='model3d'),panel=$('model3dControls');
+    panel.classList.toggle('hidden',models.length===0);
+    if(!models.length)return;
+    const geometryValues=models.map(object=>['cube','sphere','pyramid','cylinder','custom'].includes(object.geometry)?object.geometry:'cube');
+    if(document.activeElement!==$('model3dGeometry'))$('model3dGeometry').value=geometryValues.every(value=>value===geometryValues[0])?geometryValues[0]:'cube';
+    $('exportModel3d').disabled=models.length!==1;
+    panel.querySelectorAll('[data-model3d-rotation]').forEach(control=>{
+      if(document.activeElement===control)return;
+      const values=models.map(object=>Number(object[control.dataset.model3dRotation]??({rotationX:24,rotationY:38,rotationZ:0}[control.dataset.model3dRotation])));
+      control.value=String(values.every(value=>value===values[0])?values[0]:0)
+    });
+    const depth=panel.querySelector('[data-model3d-depth]');
+    if(document.activeElement!==depth){
+      const values=models.map(object=>Number(object.depth??1));
+      depth.value=String(values.every(value=>value===values[0])?values[0]:1)
+    }
   }
   function syncSelectionPropertyControls(){
     const selection=currentSelection(),editable=editableSelection(selectionContents(selection));
-    const strokeWidth=$('strokeWidth'),strokeWidthContext=$('strokeWidthContext'),opacity=$('objectOpacity'),strokeStyle=$('strokeStyle');
+    syncMediaPreview(selectionContents(selection));
+    syncMediaClipControls(selectionContents(selection));
+    syncImageRetouchControls(editable);
+    syncModel3dControls(editable);
+    const strokeWidth=$('strokeWidth'),strokeWidthContext=$('strokeWidthContext'),opacity=$('objectOpacity'),strokeOpacity=$('strokeOpacity'),fillOpacity=$('fillOpacity'),strokeStyle=$('strokeStyle');
     const contextControl=$('strokeWidthContextControl'),widths=editable.map(object=>Number(object.width)||0);
     const widthValue=widths.length&&widths.every(value=>value===widths[0])?String(widths[0]):widths.length?'':'4';
     if(document.activeElement!==strokeWidth){
@@ -778,9 +1366,30 @@
       opacity.value=opacityValues.length&&opacityValues.every(value=>value===opacityValues[0])?String(opacityValues[0]):'100';
       $('objectOpacityValue').textContent=`${opacity.value}%`
     }
+    if(document.activeElement!==strokeOpacity){
+      const strokeOpacityValues=editable.map(object=>Number(object.strokeOpacity??100));
+      strokeOpacity.value=strokeOpacityValues.length&&strokeOpacityValues.every(value=>value===strokeOpacityValues[0])?String(strokeOpacityValues[0]):String(settings.stroke_opacity??100);
+      if(!editable.length)strokeOpacity.value=String(settings.stroke_opacity??100);
+      $('strokeOpacityValue').textContent=`${strokeOpacity.value}%`
+    }
+    if(document.activeElement!==fillOpacity){
+      const fillOpacityValues=editable.map(object=>Number(object.fillOpacity??100));
+      fillOpacity.value=fillOpacityValues.length&&fillOpacityValues.every(value=>value===fillOpacityValues[0])?String(fillOpacityValues[0]):String(settings.fill_opacity??100);
+      if(!editable.length)fillOpacity.value=String(settings.fill_opacity??100);
+      $('fillOpacityValue').textContent=`${fillOpacity.value}%`
+    }
     if(document.activeElement!==strokeStyle){
       const dashes=editable.map(object=>object.dash||'solid');
       strokeStyle.value=dashes.length&&dashes.every(value=>value===dashes[0])&&['solid','dashed','dotted'].includes(dashes[0])?dashes[0]:'solid'
+    }
+    const named=editable[0];
+    if(document.activeElement!==$('objectName')){
+      const names=editable.map(object=>String(object.name||''));
+      $('objectName').value=names.length&&names.every(name=>name===names[0])?names[0]:''
+    }
+    if(document.activeElement!==$('objectTags')){
+      const tags=editable.map(object=>(Array.isArray(object.tags)?object.tags:[]).join(', '));
+      $('objectTags').value=tags.length&&tags.every(value=>value===tags[0])?tags[0]:''
     }
   }
   function syncCornerRadiusControl(){
@@ -848,10 +1457,17 @@
   }
   function renderTimeline(){
     const ruler=$('frameRuler'), rows=$('frameRows');ruler.replaceChildren();rows.replaceChildren();
-    const keyframes=new Map(),tweenFrames=new Map(),tracks=new Map();
+    const keyframes=new Map(),tweenFrames=new Map(),tracks=new Map(),mediaEvents=new Map();
     for(const object of objects){
       if(!keyframes.has(object.layer))keyframes.set(object.layer,new Set());
       keyframes.get(object.layer).add(object.frame);
+      if(isTimelineMedia(object)){
+        if(!mediaEvents.has(object.layer))mediaEvents.set(object.layer,new Map());
+        const events=mediaEvents.get(object.layer),startFrame=object.frame,endFrame=Math.min(frameCount+1,object.frame+Math.max(1,Number(object.durationFrames)||1));
+        if(!events.has(startFrame))events.set(startFrame,{starts:[],ends:[]});
+        if(!events.has(endFrame))events.set(endFrame,{starts:[],ends:[]});
+        events.get(startFrame).starts.push(object);events.get(endFrame).ends.push(object)
+      }
       if(object.trackId){
         const key=`${object.layer}:${object.trackId}`;
         if(!tracks.has(key))tracks.set(key,[]);
@@ -876,11 +1492,15 @@
       ruler.appendChild(n)
     }
     layers.forEach(l=>{
-      const row=document.createElement('div');row.className='frame-row';
+      const row=document.createElement('div');row.className='frame-row';const events=mediaEvents.get(l.id)||new Map(),activeMedia=new Map();
       for(let i=1;i<=frameCount;i++){
+        const event=events.get(i);
+        if(event){event.ends.forEach(object=>activeMedia.delete(object.id));event.starts.forEach(object=>activeMedia.set(object.id,object))}
         const isBlank=settings.blank_keyframes?.[l.id]?.includes(i),isKey=keyframes.get(l.id)?.has(i),isTween=tweenFrames.get(l.id)?.has(i);
         const cell=document.createElement('div');
-        cell.className='frame-cell'+(i===currentFrame?' current':'')+(isKey?' keyframe':'')+(isBlank?' blank-keyframe':'')+(!isKey&&isTween?' tween':'')+(settings.frame_markers?.[i]?' marked':'');
+        const mediaClip=activeMedia.values().next().value;
+        cell.className='frame-cell'+(i===currentFrame?' current':'')+(isKey?' keyframe':'')+(isBlank?' blank-keyframe':'')+(!isKey&&isTween?' tween':'')+(mediaClip?' media-clip':'')+(mediaClip?.type==='video'?' media-video':'')+(event?.starts.length?' media-start':'')+(events.get(i+1)?.ends.length?' media-end':'')+(settings.frame_markers?.[i]?' marked':'');
+        if(mediaClip)cell.title=`${mediaClip.type==='audio'?'Аудио':'Видео'}: ${mediaClip.name||'клип'} · кадры ${mediaClip.frame}–${Math.min(frameCount,mediaClip.frame+Math.max(1,Number(mediaClip.durationFrames)||1)-1)}`;
         if(settings.frame_markers?.[i])cell.title=settings.frame_markers[i];
         cell.onclick=()=>{currentFrame=i;updateTimeline();render()};
         row.appendChild(cell)
@@ -896,8 +1516,97 @@
     strokeColor.value=selected?.stroke&&/^#[0-9a-f]{6}$/i.test(selected.stroke)?selected.stroke:settings.stroke_color||'#f0a36b';
     fillColor.value=selected?.fill&&/^#[0-9a-f]{6}$/i.test(selected.fill)?selected.fill:settings.fill_color||'#f0a36b';
     $('shadowColor').value=selected?.shadowColor&&/^#[0-9a-f]{6}$/i.test(selected.shadowColor)?selected.shadowColor:settings.shadow_color||'#20202a';
-    $('shadowEnabled').checked=selected?selected.shadowEnabled===true:settings.shadow_enabled===true
+    $('shadowEnabled').checked=selected?selected.shadowEnabled===true:settings.shadow_enabled===true;
+    renderColorSwatches();updateContrast()
   }
+  function renderColorSwatches(){
+    const validSwatches=Array.isArray(settings.color_swatches)?settings.color_swatches.filter(color=>/^#[0-9a-f]{6}$/i.test(color)).slice(0,24):[];
+    settings.color_swatches=validSwatches.length?validSwatches:['#f0a36b','#e05d8a','#20202a','#73c9a0','#579bea'];
+    settings.color_history=Array.isArray(settings.color_history)?settings.color_history.filter(color=>/^#[0-9a-f]{6}$/i.test(color)).slice(0,16):[];
+    const getTarget=()=>{
+      const tab=document.querySelector('[data-color-tab].selected')?.dataset.colorTab||'fill';
+      return tab==='stroke'?strokeColor:tab==='fill'?fillColor:$('shadowColor')
+    };
+    const build=(containerId,colors,recordHistory)=>{
+      const container=$(containerId);container.replaceChildren();
+      colors.forEach(color=>{
+        const button=document.createElement('button');button.type='button';button.className='color-swatch';button.style.background=color;button.dataset.color=color;button.title=color;
+        button.onclick=()=>{
+          const target=getTarget();target.value=color;
+          if(recordHistory){settings.color_history=[color,...settings.color_history.filter(item=>item!==color)].slice(0,16);save();renderColorSwatches()}
+          target.dispatchEvent(new Event('input',{bubbles:true}));
+          target.dispatchEvent(new Event('change',{bubbles:true}))
+        };
+        container.appendChild(button)
+      })
+    };
+    build('colorSwatches',settings.color_swatches,false);build('colorHistory',settings.color_history,true)
+  }
+  $('addSwatch').onclick=()=>{
+    const tab=document.querySelector('[data-color-tab].selected')?.dataset.colorTab||'fill';
+    const color=(tab==='stroke'?strokeColor:tab==='fill'?fillColor:$('shadowColor')).value;
+    settings.color_swatches=[color,...settings.color_swatches.filter(item=>item!==color)].slice(0,24);
+    save();renderColorSwatches()
+  };
+  function hexToRgb(hex){
+    const value=parseInt(String(hex).replace('#',''),16);
+    return [(value>>16)&255,(value>>8)&255,value&255]
+  }
+  function rgbToHex(rgb){
+    return '#'+rgb.map(value=>Math.max(0,Math.min(255,Math.round(value))).toString(16).padStart(2,'0')).join('')
+  }
+  function rgbToHsl(rgb){
+    const r=rgb[0]/255,g=rgb[1]/255,b=rgb[2]/255;
+    const max=Math.max(r,g,b),min=Math.min(r,g,b),delta=max-min;
+    let h=0,s=0,l=(max+min)/2;
+    if(delta){s=l>.5?delta/(2-max-min):delta/(max+min);if(max===r)h=((g-b)/delta+(g<b?6:0))*60;else if(max===g)h=((b-r)/delta+2)*60;else h=((r-g)/delta+4)*60}
+    return [h,s*100,l*100]
+  }
+  function hslToRgb(hsl){
+    const h=((hsl[0]%360)+360)%360,s=hsl[1]/100,l=hsl[2]/100;
+    const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2;
+    let r=0,g=0,b=0;
+    if(h<60)[r,g,b]=[c,x,0];else if(h<120)[r,g,b]=[x,c,0];else if(h<180)[r,g,b]=[0,c,x];else if(h<240)[r,g,b]=[0,x,c];else if(h<300)[r,g,b]=[x,0,c];else[r,g,b]=[c,0,x];
+    return [(r+m)*255,(g+m)*255,(b+m)*255]
+  }
+  function hslToHex(hsl){return rgbToHex(hslToRgb(hsl))}
+  function relativeLuminance(hex){
+    const channels=hexToRgb(hex).map(value=>{const c=value/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4});
+    return .2126*channels[0]+.7152*channels[1]+.0722*channels[2]
+  }
+  function contrastRatio(a,b){
+    const left=relativeLuminance(a),right=relativeLuminance(b);
+    return (Math.max(left,right)+.05)/(Math.min(left,right)+.05)
+  }
+  function generatedHarmony(base,type){
+    const hsl=rgbToHsl(hexToRgb(base)),h=hsl[0],s=hsl[1],l=hsl[2];
+    const offsets=type==='complementary'?[0,180,-30,30,210]:type==='triadic'?[0,120,240,-60,60]:type==='split'?[0,150,210,-25,25]:[0,-30,-15,15,30];
+    return offsets.map((offset,index)=>hslToHex([h+offset,Math.max(35,Math.min(95,s+(index%2?8:-4))),Math.max(18,Math.min(82,l+(index-2)*3))]))
+  }
+  function updateContrast(){
+    const tab=document.querySelector('[data-color-tab].selected')?.dataset.colorTab||'fill';
+    const foreground=(tab==='stroke'?strokeColor:tab==='fill'?fillColor:$('shadowColor')).value||'#20202a';
+    const background=settings.background_color||'#fbfaf7';
+    const ratio=contrastRatio(foreground,background);
+    $('contrastRatio').textContent=`${ratio.toFixed(2)}:1 ${ratio>=7?'AAA':ratio>=4.5?'AA':'Низкий'}`;
+    $('contrastPreview').style.background=foreground;$('contrastPreview').style.color=contrastRatio(foreground,'#20202a')>=contrastRatio(foreground,'#ffffff')?'#20202a':'#ffffff'
+  }
+  $('generatePalette').onclick=()=>{
+    const tab=document.querySelector('[data-color-tab].selected')?.dataset.colorTab||'fill';
+    const base=(tab==='stroke'?strokeColor:tab==='fill'?fillColor:$('shadowColor')).value;
+    const colors=generatedHarmony(base,$('paletteHarmony').value);
+    const container=$('generatedPalette');container.replaceChildren();
+    colors.forEach(color=>{
+      const button=document.createElement('button');button.type='button';button.className='color-swatch';button.style.background=color;button.dataset.color=color;button.title=color;
+      button.onclick=()=>{
+        const target=tab==='stroke'?strokeColor:tab==='fill'?fillColor:$('shadowColor');
+        target.value=color;target.dispatchEvent(new Event('input',{bubbles:true}));target.dispatchEvent(new Event('change',{bubbles:true}));
+        settings.color_history=[color,...settings.color_history.filter(item=>item!==color)].slice(0,16);save();renderColorSwatches();updateContrast()
+      };
+      container.appendChild(button)
+    });
+    updateContrast()
+  };
   function selectColorTab(tab){
     document.querySelectorAll('[data-color-tab]').forEach(button=>button.classList.toggle('selected',button.dataset.colorTab===tab));
     document.querySelectorAll('[data-color-view]').forEach(view=>view.classList.toggle('hidden',view.dataset.colorView!==tab))
@@ -907,7 +1616,7 @@
     $('colorPopover').classList.toggle('hidden',!open);$('colorPickerButton').setAttribute('aria-expanded',String(open));
     if(open)selectColorTab('stroke')
   };
-  document.querySelectorAll('[data-color-tab]').forEach(button=>button.onclick=()=>selectColorTab(button.dataset.colorTab));
+  document.querySelectorAll('[data-color-tab]').forEach(button=>button.onclick=()=>{selectColorTab(button.dataset.colorTab);renderColorSwatches();updateContrast()});
   document.addEventListener('pointerdown',event=>{
     if(!$('colorPickerButton').contains(event.target)&&!$('colorPopover').contains(event.target)){
       $('colorPopover').classList.add('hidden');$('colorPickerButton').setAttribute('aria-expanded','false')
@@ -922,14 +1631,275 @@
     control.value=shapeWidth?settings.shape_stroke_width:settings.brush_size
   }
   function setTool(t){
+    if(lassoSelection?.polygon&&t!=='polygonLasso'){lassoSelection=null;render()}
+    if(smartSplitStroke&&t!=='smartSplit'){smartSplitStroke=null;render()}
+    if(tool==='cloneStamp'&&t!=='cloneStamp'){cloneStampSource=null;cloneStampStroke=null;render()}
     tool=t;document.querySelectorAll('.tool[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));$('activeToolLabel').textContent=labels[t]||t;$('toolBadge').textContent=t.toUpperCase();canvas.style.cursor=t==='select'?'default':t==='text'?'text':'crosshair';
     syncToolWidthControl();
     $('blurSettings').classList.toggle('hidden',t!=='blur');
+    $('blurTypeSettings').classList.toggle('hidden',t!=='blur');
+    $('magicToleranceControl').classList.toggle('hidden',t!=='magic');
+    $('quickSelectSizeControl').classList.toggle('hidden',t!=='quick');
+    $('smartSplitSizeControl').classList.toggle('hidden',t!=='smartSplit');
     if(['brush','pencil','rect','ellipse','line','text','polygon','star','triangle','roundrect'].includes(t))markLearningComplete('Выбрать инструмент');
     if(t==='blur')markLearningComplete('Размыть объект');
   }
-  function hit(p,o){if(o.isEraser||o.type==='eraser')return false;if(o.type==='stroke'){return (o.points||[]).some(q=>Math.hypot(q.x-p.x,q.y-p.y)<Math.max(10,o.width))}if(o.type==='text')return p.x>=o.x&&p.x<o.x+160&&p.y>=o.y&&p.y<o.y+(o.textSize||30)*1.3;return p.x>=Math.min(o.x,o.x2)-5&&p.x<=Math.max(o.x,o.x2)+5&&p.y>=Math.min(o.y,o.y2)-5&&p.y<=Math.max(o.y,o.y2)+5}
+  function hit(p,o){
+    if(o.isEraser||o.type==='eraser')return false;
+    if(o.type==='stroke')return (o.points||[]).some(q=>Math.hypot(q.x-p.x,q.y-p.y)<Math.max(10,o.width));
+    if(o.type==='polygon'&&polygonRings(o).length){
+      const bounds=objectBounds(o),cx=bounds.x+bounds.w/2,cy=bounds.y+bounds.h/2,rotation=-(o.rotation||0)*Math.PI/180,dx=p.x-cx,dy=p.y-cy,local={x:cx+dx*Math.cos(rotation)-dy*Math.sin(rotation),y:cy+dx*Math.sin(rotation)+dy*Math.cos(rotation)};
+      const rings=polygonRings(o).map(ring=>FloxVectorGeometry.flattenRing(ring));
+      if(o.fillEnabled!==false&&polygonContains(local,rings))return true;
+      return rings.some(ring=>ring.some((point,index)=>quickSelectionPointToSegmentDistanceSq(local,point,ring[(index+1)%ring.length])<=Math.pow(Math.max(5,(o.width||0)/2+3),2)))
+    }
+    if(o.type==='text')return p.x>=o.x&&p.x<o.x+160&&p.y>=o.y&&p.y<o.y+(o.textSize||30)*1.3;
+    return p.x>=Math.min(o.x,o.x2)-5&&p.x<=Math.max(o.x,o.x2)+5&&p.y>=Math.min(o.y,o.y2)-5&&p.y<=Math.max(o.y,o.y2)+5
+  }
+  function magicSelectionColor(object){
+    const fill=typeof object.fill==='string'?object.fill:'';
+    const textColor=typeof object.color==='string'?object.color:'';
+    const stroke=typeof object.stroke==='string'?object.stroke:'';
+    const makeColor=(key,value)=>{
+      if(!value||value==='transparent')return null;
+      const normalized=value.toLowerCase(),hex=normalized.match(/^#([0-9a-f]{6})$/);
+      if(!hex)return {key,value:normalized};
+      const packed=parseInt(hex[1],16);
+      return {key,value:normalized,rgb:[packed>>16,(packed>>8)&255,packed&255]}
+    };
+    if(fill&&fill!=='transparent'&&object.fillEnabled!==false)return makeColor('fill',fill);
+    if(object.type==='text'&&textColor)return makeColor('color',textColor);
+    if(stroke&&object.strokeEnabled!==false)return makeColor('stroke',stroke);
+    return null
+  }
+  function magicColorsMatch(first,second){
+    if(!first||!second||first.key!==second.key)return false;
+    if(first.value===second.value)return true;
+    const tolerance=Math.max(0,Math.min(255,Number(settings.magic_tolerance)||0));
+    if(tolerance===0||!first.rgb||!second.rgb)return false;
+    return first.rgb.every((channel,index)=>Math.abs(channel-second.rgb[index])<=tolerance)
+  }
+  function magicSelectAt(point,event){
+    const available=currentObjects().filter(isSelectableObject);
+    const target=[...available].reverse().find(object=>hit(point,object));
+    if(!target){notify('Щёлкните по разблокированной фигуре или штриху');return}
+    const color=magicSelectionColor(target);
+    const matches=color
+      ?available.filter(object=>magicColorsMatch(color,magicSelectionColor(object)))
+      :[target];
+    setSelectionOperation(matches.map(object=>object.id),selectionOperationForEvent(event));
+    materializeGeneratedSelection();
+    render();
+    notify(color?`Выделено объектов в диапазоне цвета: ${matches.length}`:'Выделен объект без обычной заливки или обводки')
+  }
+  function quickSelectionLineIntersectsBounds(start,end,bounds){
+    const dx=end.x-start.x,dy=end.y-start.y;
+    let entering=0,leaving=1;
+    const clip=(p,q)=>{
+      if(p===0)return q>=0;
+      const ratio=q/p;
+      if(p<0){if(ratio>leaving)return false;if(ratio>entering)entering=ratio}
+      else{if(ratio<entering)return false;if(ratio<leaving)leaving=ratio}
+      return true
+    };
+    return clip(-dx,start.x-bounds.x)&&clip(dx,bounds.x+bounds.w-start.x)&&clip(-dy,start.y-bounds.y)&&clip(dy,bounds.y+bounds.h-start.y)
+  }
+  function quickSelectionPointToBoundsDistanceSq(point,bounds){
+    const dx=Math.max(bounds.x-point.x,0,point.x-(bounds.x+bounds.w));
+    const dy=Math.max(bounds.y-point.y,0,point.y-(bounds.y+bounds.h));
+    return dx*dx+dy*dy
+  }
+  function quickSelectionPointToSegmentDistanceSq(point,start,end){
+    const dx=end.x-start.x,dy=end.y-start.y,lengthSq=dx*dx+dy*dy;
+    const ratio=lengthSq?Math.max(0,Math.min(1,((point.x-start.x)*dx+(point.y-start.y)*dy)/lengthSq)):0;
+    return (point.x-start.x-dx*ratio)**2+(point.y-start.y-dy*ratio)**2
+  }
+  function quickSelectionSegmentIntersectsBounds(start,end,bounds,radius){
+    if(quickSelectionLineIntersectsBounds(start,end,bounds))return true;
+    const radiusSq=radius*radius;
+    if(Math.min(quickSelectionPointToBoundsDistanceSq(start,bounds),quickSelectionPointToBoundsDistanceSq(end,bounds))<=radiusSq)return true;
+    const corners=[{x:bounds.x,y:bounds.y},{x:bounds.x+bounds.w,y:bounds.y},{x:bounds.x,y:bounds.y+bounds.h},{x:bounds.x+bounds.w,y:bounds.y+bounds.h}];
+    return corners.some(corner=>quickSelectionPointToSegmentDistanceSq(corner,start,end)<=radiusSq)
+  }
+  function quickSelectionIntersectsObject(points,objectBoundsValue,size){
+    const radius=size/2,bounds=objectBoundsValue,radiusSq=radius*radius;
+    for(let index=0;index<points.length;index++){
+      const point=points[index];
+      if(quickSelectionPointToBoundsDistanceSq(point,bounds)<=radiusSq)return true;
+      if(index>0&&quickSelectionSegmentIntersectsBounds(points[index-1],point,bounds,radius))return true
+    }
+    return false
+  }
+  function finishQuickSelection(){
+    const gesture=quickSelection;
+    if(!gesture)return;
+    quickSelection=null;
+    const size=Math.max(10,Math.min(200,Number(settings.quick_selection_size)||48));
+    const matches=currentObjects().filter(object=>isSelectableObject(object)&&quickSelectionIntersectsObject(gesture.points,objectBounds(object),size)).map(object=>object.id);
+    setSelectionOperation(matches,gesture.mode);
+    materializeGeneratedSelection();
+    render();
+    notify(matches.length?`Быстро выделено объектов: ${matches.length}`:'В области кисти нет доступных объектов')
+  }
+  function splitObjectByBrush(object,points,size){
+    const bounds=objectBounds(object),angle=(Number(object.rotation)||0)*Math.PI/180,cos=Math.abs(Math.cos(angle)),sin=Math.abs(Math.sin(angle));
+    const visualWidth=cos*bounds.w+sin*bounds.h,visualHeight=sin*bounds.w+cos*bounds.h;
+    const effects=Array.isArray(object.blurEffects)?object.blurEffects:[];
+    const effectPadding=effects.reduce((padding,effect)=>Math.max(padding,Math.max(1,Math.min(80,Number(effect.radius)||8))*3+Math.max(1,Math.min(80,Number(effect.size)||8))/2+24),0);
+    const padding=Math.ceil(Math.max(size/2+24,effectPadding,object.shadowEnabled?28:0));
+    const centerX=bounds.x+bounds.w/2,centerY=bounds.y+bounds.h/2;
+    const left=Math.max(0,Math.floor(centerX-visualWidth/2-padding)),top=Math.max(0,Math.floor(centerY-visualHeight/2-padding));
+    const right=Math.min(canvas.width,Math.ceil(centerX+visualWidth/2+padding)),bottom=Math.min(canvas.height,Math.ceil(centerY+visualHeight/2+padding));
+    const width=right-left,height=bottom-top,pixelCount=width*height;
+    if(width<2||height<2)return {ok:false,reason:'Объект не попадает в область холста'};
+    if(pixelCount>8000000)return {ok:false,reason:'Объект слишком велик для разделения за один шаг'};
+    const sourceCanvas=document.createElement('canvas');sourceCanvas.width=width;sourceCanvas.height=height;
+    const sourceContext=sourceCanvas.getContext('2d',{willReadFrequently:true});
+    sourceContext.translate(-left,-top);
+    drawShape(sourceContext,{...object,opacity:100},false,'normal',1,'',1,'__smart_split__');
+    const source=sourceContext.getImageData(0,0,width,height);
+    const maskCanvas=document.createElement('canvas');maskCanvas.width=width;maskCanvas.height=height;
+    const maskContext=maskCanvas.getContext('2d',{willReadFrequently:true});
+    maskContext.translate(-left,-top);maskContext.beginPath();maskContext.moveTo(points[0].x,points[0].y);
+    points.slice(1).forEach(point=>maskContext.lineTo(point.x,point.y));
+    if(points.length===1)maskContext.lineTo(points[0].x+.01,points[0].y+.01);
+    maskContext.strokeStyle='#fff';maskContext.lineWidth=size;maskContext.lineCap='round';maskContext.lineJoin='round';maskContext.stroke();
+    const mask=maskContext.getImageData(0,0,width,height),labels=new Uint16Array(pixelCount),queue=new Uint32Array(pixelCount);
+    let components=0;
+    const fragments=[];
+    for(let startIndex=0;startIndex<pixelCount;startIndex++){
+      if(labels[startIndex]||source.data[startIndex*4+3]<=8||mask.data[startIndex*4+3]>=128)continue;
+      components++;
+      if(components>256){sourceCanvas.width=0;maskCanvas.width=0;return {ok:false,reason:'Слишком много отдельных частей за один раз. Разделите объект несколькими штрихами.'};}
+      let head=0,tail=0,minX=width,minY=height,maxX=-1,maxY=-1;queue[tail++]=startIndex;labels[startIndex]=components;
+      while(head<tail){
+        const index=queue[head++],x=index%width,y=Math.floor(index/width);
+        minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+          if(!dx&&!dy)continue;
+          const nx=x+dx,ny=y+dy;
+          if(nx<0||nx>=width||ny<0||ny>=height)continue;
+          const neighbor=ny*width+nx;
+          if(!labels[neighbor]&&source.data[neighbor*4+3]>8&&mask.data[neighbor*4+3]<128){
+            labels[neighbor]=components;queue[tail++]=neighbor
+          }
+        }
+      }
+      const partWidth=maxX-minX+1,partHeight=maxY-minY+1,partCanvas=document.createElement('canvas');
+      partCanvas.width=partWidth;partCanvas.height=partHeight;
+      const partContext=partCanvas.getContext('2d'),partImage=partContext.createImageData(partWidth,partHeight);
+      for(let pixel=0;pixel<tail;pixel++){
+        const index=queue[pixel],sourceOffset=index*4,alpha=source.data[sourceOffset+3],cutAlpha=mask.data[sourceOffset+3];
+        const sideAlpha=alpha-Math.round(alpha*cutAlpha/255);
+        if(sideAlpha<=0)continue;
+        const x=index%width-minX,y=Math.floor(index/width)-minY,offset=(y*partWidth+x)*4;
+        partImage.data[offset]=source.data[sourceOffset];partImage.data[offset+1]=source.data[sourceOffset+1];
+        partImage.data[offset+2]=source.data[sourceOffset+2];partImage.data[offset+3]=sideAlpha
+      }
+      partContext.putImageData(partImage,0,0);
+      fragments.push({id:crypto.randomUUID(),type:'image',src:partCanvas.toDataURL('image/png'),x:left+minX,y:top+minY,x2:left+maxX+1,y2:top+maxY+1,opacity:object.opacity??100,strokeEnabled:false,width:0,shadowEnabled:false,layer:object.layer,frame:object.frame});
+      partCanvas.width=0
+    }
+    if(!components){sourceCanvas.width=0;maskCanvas.width=0;return {ok:false,reason:'Разрез не оставил частей объекта'};}
+    let cutLeft=width,cutTop=height,cutRight=-1,cutBottom=-1;
+    for(let index=0;index<pixelCount;index++){
+      if(source.data[index*4+3]<=0||mask.data[index*4+3]===0)continue;
+      const x=index%width,y=Math.floor(index/width);
+      cutLeft=Math.min(cutLeft,x);cutTop=Math.min(cutTop,y);cutRight=Math.max(cutRight,x);cutBottom=Math.max(cutBottom,y)
+    }
+    if(cutRight<cutLeft||cutBottom<cutTop){sourceCanvas.width=0;maskCanvas.width=0;return {ok:false,reason:'Разрез не создал отдельную вырезанную часть'};}
+    const cutWidth=cutRight-cutLeft+1,cutHeight=cutBottom-cutTop+1,cutCanvas=document.createElement('canvas');
+    cutCanvas.width=cutWidth;cutCanvas.height=cutHeight;
+    const cutContext=cutCanvas.getContext('2d'),cutImage=cutContext.createImageData(cutWidth,cutHeight);
+    for(let y=0;y<cutHeight;y++)for(let x=0;x<cutWidth;x++){
+      const index=(cutTop+y)*width+cutLeft+x,sourceOffset=index*4,alpha=source.data[sourceOffset+3],selectedAlpha=Math.round(alpha*mask.data[sourceOffset+3]/255);
+      if(selectedAlpha<=0)continue;
+      const offset=(y*cutWidth+x)*4;
+      cutImage.data[offset]=source.data[sourceOffset];cutImage.data[offset+1]=source.data[sourceOffset+1];
+      cutImage.data[offset+2]=source.data[sourceOffset+2];cutImage.data[offset+3]=selectedAlpha
+    }
+    cutContext.putImageData(cutImage,0,0);
+    const cutFragment={id:crypto.randomUUID(),type:'image',src:cutCanvas.toDataURL('image/png'),x:left+cutLeft,y:top+cutTop,x2:left+cutRight+1,y2:top+cutBottom+1,opacity:object.opacity??100,strokeEnabled:false,width:0,shadowEnabled:false,layer:object.layer,frame:object.frame};
+    fragments.push(cutFragment);cutCanvas.width=0;
+    sourceCanvas.width=0;maskCanvas.width=0;
+    return {ok:true,fragments,cutFragmentId:cutFragment.id,remainingCount:components}
+  }
+  function finishSmartSplit(){
+    const gesture=smartSplitStroke;
+    if(!gesture)return;
+    smartSplitStroke=null;
+    if(gesture.points.length<2){render();notify('Проведите кистью через объект от края до края');return}
+    const size=Math.max(4,Math.min(100,Number(settings.smart_split_size)||24));
+    const target=[...currentObjects()].reverse().find(object=>isSelectableObject(object)&&!object.generatedTween&&quickSelectionIntersectsObject(gesture.points,objectBounds(object),size));
+    if(!target){render();notify('Проведите по видимому разблокированному объекту');return}
+    let result;
+    try{result=splitObjectByBrush(target,gesture.points,size)}catch(error){
+      console.error('Smart object split failed',error);render();notify('Не удалось разделить объект. Возможно, он использует изображение с ограниченным доступом.');return
+    }
+    if(!result.ok){render();notify(result.reason);return}
+    const index=objects.findIndex(object=>object.id===target.id);
+    if(index<0){render();notify('Объект изменился до завершения разделения');return}
+    snapshot();objects.splice(index,1,...result.fragments);
+    selectedIds=new Set([result.cutFragmentId]);selectedId=result.cutFragmentId;
+    markLearningComplete('Разделить объект');finishChange();notify(`Часть вырезана отдельно; осталось частей: ${result.remainingCount}`)
+  }
+  function finishPolygonLasso(){
+    const gesture=lassoSelection;
+    if(!gesture?.polygon)return false;
+    lassoSelection=null;
+    if(gesture.points.length<3){notify('Для фигуры нужно минимум 3 вершины');render();return true}
+    const points=gesture.points.map(point=>({x:point.x,y:point.y}));
+    const xs=points.map(point=>point.x),ys=points.map(point=>point.y),minX=Math.min(...xs),minY=Math.min(...ys),maxX=Math.max(...xs),maxY=Math.max(...ys);
+    const fillEnabled=$('fillEnabled').checked;
+    const object={id:crypto.randomUUID(),type:'polygon',points,x:minX,y:minY,x2:maxX,y2:maxY,fill:fillEnabled?fillColor.value:'transparent',fillEnabled,fillOpacity:settings.fill_opacity??100,fillGradient:fillEnabled&&settings.fill_gradient_enabled?gradientForObject():undefined,fillPattern:fillEnabled?patternForObject():null,stroke:strokeColor.value,strokeEnabled:true,strokeOpacity:settings.stroke_opacity??100,width:settings.shape_stroke_width,opacity:Number($('opacity').value),dash:$('strokeStyle').value==='solid'?'solid':$('strokeStyle').value,shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};
+    snapshot();objects.push(object);selectedIds=new Set([object.id]);selectedId=object.id;markLearningComplete('Нарисовать фигуру');finishChange();notify(fillEnabled?'Многоугольник с заливкой нарисован':'Многоугольник без заливки нарисован');return true
+  }
+  function finishFreeLassoSelection(){
+    const gesture=lassoSelection;
+    if(!gesture||gesture.polygon)return false;
+    lassoSelection=null;
+    if(gesture.points.length>=3){
+      const matches=currentObjects().filter(object=>isSelectableObject(object)&&lassoIntersectsObject(gesture.points,object)).map(object=>object.id);
+      setSelectionOperation(matches,gesture.mode);materializeGeneratedSelection()
+    }
+    render();return true
+  }
+  function polygonRings(object){
+    if(typeof FloxVectorGeometry!=='undefined')return FloxVectorGeometry.polygonRings(object);
+    if(Array.isArray(object?.rings))return object.rings;
+    return Array.isArray(object?.points)?[object.points]:[]
+  }
+  function polygonNodeRefs(object){
+    return polygonRings(object).flatMap((ring,ringIndex)=>ring.map((point,pointIndex)=>({point,ringIndex,pointIndex})))
+  }
+  function transformPolygonNode(point,transformPoint){
+    const transformed=transformPoint(point);
+    for(const key of ['inHandle','outHandle']){
+      const handle=point[key];
+      if(handle){
+        const control=transformPoint({x:point.x+handle.x,y:point.y+handle.y});
+        transformed[key]={x:control.x-transformed.x,y:control.y-transformed.y}
+      }
+    }
+    return transformed
+  }
+  function storePolygonRings(object,rings){
+    const keepRings=Array.isArray(object.rings)||rings.length!==1;
+    if(keepRings){object.rings=rings;delete object.points}
+    else{object.points=rings[0];delete object.rings}
+    if(rings.length){
+      const bounds=FloxVectorGeometry.boundsOf(rings.flat());
+      object.x=bounds.x;object.y=bounds.y;object.x2=bounds.x2;object.y2=bounds.y2
+    }
+  }
+  function polygonContains(point,rings){
+    return rings.reduce((inside,ring)=>pointInPolygon(point,FloxVectorGeometry.flattenRing(ring))?!inside:inside,false)
+  }
   function objectBounds(o){
+    if(o.type==='polygon'&&polygonRings(o).length){
+      const bounds=FloxVectorGeometry.boundsOf(polygonRings(o).flat());
+      return {x:bounds.x,y:bounds.y,w:bounds.x2-bounds.x,h:bounds.y2-bounds.y}
+    }
     if(o.type==='stroke'||o.type==='blur'||o.type==='eraser'){
       const points=o.points||[];
       if(!points.length)return {x:0,y:0,w:0,h:0};
@@ -950,6 +1920,10 @@
   function translateObjectGeometry(object,dx,dy){
     if(['stroke','blur','eraser'].includes(object.type)){
       (object.points||[]).forEach(point=>{point.x+=dx;point.y+=dy})
+    }else if(object.type==='polygon'&&polygonRings(object).length){
+      const rings=polygonRings(object);
+      rings.forEach(ring=>ring.forEach(point=>{point.x+=dx;point.y+=dy}));
+      storePolygonRings(object,rings)
     }else{
       if(Number.isFinite(object.x))object.x+=dx;
       if(Number.isFinite(object.y))object.y+=dy;
@@ -990,12 +1964,43 @@
     const abC=cross(a,b,c),abD=cross(a,b,d),cdA=cross(c,d,a),cdB=cross(c,d,b);
     return abC*abD<0&&cdA*cdB<0||Math.abs(abC)<.001&&onSegment(a,c,b)||Math.abs(abD)<.001&&onSegment(a,d,b)||Math.abs(cdA)<.001&&onSegment(c,a,d)||Math.abs(cdB)<.001&&onSegment(c,b,d)
   }
+  function simplifySelectedPolygon(){
+    const selection=editableSelection(selectionContents(currentSelection())).filter(object=>['rect','roundrect','ellipse','triangle','polygon','star'].includes(object.type));
+    if(!selection.length){notify('Выберите многоугольник для упрощения');return}
+    const tolerance=Math.max(1,Math.min(100,Number($('vectorSimplifyTolerance')?.value)||8));
+    let simplified;
+    try{simplified=selection.map(object=>FloxVectorGeometry.simplifyRings(FloxVectorGeometry.shapeRings(object),tolerance))}
+    catch(error){notify(error.message||'Не удалось упростить контур');return}
+    snapshot();
+    selection.forEach((object,index)=>{object.type='polygon';storePolygonRings(object,simplified[index]);object.rotation=0});
+    finishChange();notify('Контур упрощён')
+  }
+  function offsetSelectedPolygon(){
+    const selection=editableSelection(selectionContents(currentSelection())).filter(object=>['rect','roundrect','ellipse','triangle','polygon','star'].includes(object.type));
+    if(!selection.length){notify('Выберите многоугольник для Offset path');return}
+    const input=Number($('vectorOffsetDistance')?.value);
+    if(!Number.isFinite(input)){notify('Укажите конечное расстояние Offset');return}
+    const distance=Math.max(-200,Math.min(200,input));
+    if(distance===0){notify('Расстояние Offset равно нулю');return}
+    let offset;
+    try{offset=selection.map(object=>FloxVectorGeometry.offsetRings(FloxVectorGeometry.shapeRings(object),distance))}
+    catch(error){notify(error.message||'Не удалось создать Offset path');return}
+    snapshot();
+    selection.forEach((object,index)=>{object.type='polygon';storePolygonRings(object,offset[index]);object.rotation=0});
+    finishChange();notify('Offset path применён')
+  }
   function lassoIntersectsObject(polygon,object){
     const bounds=objectBounds(object),left=bounds.x,top=bounds.y,right=left+bounds.w,bottom=top+bounds.h;
     if(object.type==='stroke'){
       const points=object.points||[];
       if(points.some(point=>pointInPolygon(point,polygon)))return true;
       for(let i=1;i<points.length;i++)for(let j=0;j<polygon.length;j++)if(segmentsIntersect(points[i-1],points[i],polygon[j],polygon[(j+1)%polygon.length]))return true;
+      return false
+    }
+    if(object.type==='polygon'&&polygonRings(object).length){
+      const rings=FloxVectorGeometry.shapeRings(object).map(ring=>FloxVectorGeometry.flattenRing(ring));
+      if(rings.some(ring=>ring.some(point=>pointInPolygon(point,polygon)))||polygon.some(point=>polygonContains(point,rings)))return true;
+      for(const ring of rings)for(let i=0;i<ring.length;i++)for(let j=0;j<polygon.length;j++)if(segmentsIntersect(ring[i],ring[(i+1)%ring.length],polygon[j],polygon[(j+1)%polygon.length]))return true;
       return false
     }
     const corners=[{x:left,y:top},{x:right,y:top},{x:right,y:bottom},{x:left,y:bottom}];
@@ -1241,6 +2246,7 @@
       const nearestX=Math.max(x+radius,Math.min(x+w-radius,local.x)),nearestY=Math.max(y+radius,Math.min(y+h-radius,local.y));
       return Math.hypot(local.x-nearestX,local.y-nearestY)<=radius
     }
+    if(object.type==='polygon'&&polygonRings(object).length)return polygonContains(local,polygonRings(object));
     if(['triangle','polygon','star'].includes(object.type)){
       const sides=object.type==='triangle'?3:object.type==='star'?10:6,vertices=Array.from({length:sides},(_,i)=>{const angle=-Math.PI/2+i*Math.PI*2/sides,radius=object.type==='star'&&i%2===1?.43:1;return {x:x+w/2+Math.cos(angle)*w/2*radius,y:y+h/2+Math.sin(angle)*h/2*radius}});
       let inside=false;
@@ -1294,21 +2300,10 @@
     const seedHasVisibleContent=Math.abs(seedR-backgroundR)>8||Math.abs(seedG-backgroundG)>8||Math.abs(seedB-backgroundB)>8;
     const color=parseInt(fillColor.value.slice(1),16),targetR=color>>16,targetG=(color>>8)&255,targetB=color&255;
     if(Math.abs(seedR-targetR)<=4&&Math.abs(seedG-targetG)<=4&&Math.abs(seedB-targetB)<=4){notify('Эта область уже залита выбранным цветом');return false}
-    const tolerance=36,toleranceSquared=tolerance*tolerance*3;
-    const visited=new Uint8Array(size),stack=new Uint32Array(size);
-    let stackLength=0,regionSize=0,touchesTop=false,touchesBottom=false,touchesLeft=false,touchesRight=false,minX=width,minY=height,maxX=0,maxY=0;
-    const colorDistSq=index=>{const offset=index*4,dr=data[offset]-seedR,dg=data[offset+1]-seedG,db=data[offset+2]-seedB;return dr*dr+dg*dg+db*db};
-    const matches=index=>colorDistSq(index)<=toleranceSquared;
-    stack[stackLength++]=startIndex;visited[startIndex]=1;
-    while(stackLength){
-      const index=stack[--stackLength],x=index%width,y=(index/width)|0;
-      regionSize++;minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
-      if(x===0)touchesLeft=true;if(x===width-1)touchesRight=true;if(y===0)touchesTop=true;if(y===height-1)touchesBottom=true;
-      if(x>0&&!visited[index-1]&&matches(index-1)){visited[index-1]=1;stack[stackLength++]=index-1}
-      if(x<width-1&&!visited[index+1]&&matches(index+1)){visited[index+1]=1;stack[stackLength++]=index+1}
-      if(y>0&&!visited[index-width]&&matches(index-width)){visited[index-width]=1;stack[stackLength++]=index-width}
-      if(y<height-1&&!visited[index+width]&&matches(index+width)){visited[index+width]=1;stack[stackLength++]=index+width}
-    }
+    const tolerance=36,region=floodFillColorRegion(data,width,height,startX,startY,tolerance,false);
+    if(!region)return false;
+    const {visited,regionSize,touchesTop,touchesBottom,touchesLeft,touchesRight,minX,minY,maxX,maxY}=region;
+    const colorDistSq=index=>pixelColorDistanceSquared(data,index,seedR,seedG,seedB);
     if(regionSize<16){notify('В этой точке нет области для заливки');return false}
     const allEdges=touchesTop&&touchesBottom&&touchesLeft&&touchesRight;
     if(regionSize>size*.85||(allEdges&&regionSize>size*.45)){
@@ -1371,15 +2366,91 @@
     if(e.button===1||spacePanning){e.preventDefault();return}
     if(e.button!==0)return;
     let p=point(e);canvas.setPointerCapture(e.pointerId);
+    if(nodeEditObjectId){
+      const object=objects.find(item=>item.id===nodeEditObjectId),rect=canvas.getBoundingClientRect();
+      if(!object||object.type!=='polygon'||!polygonRings(object).length){
+        nodeEditObjectId=null;nodeEditIndex=-1
+      }else{
+        const refs=polygonNodeRefs(object),selectedRef=refs[nodeEditIndex];
+        if(selectedRef){
+          for(const handleKey of ['inHandle','outHandle']){
+            const handle=selectedRef.point[handleKey];
+            if(!handle)continue;
+            const control={x:selectedRef.point.x+handle.x,y:selectedRef.point.y+handle.y};
+            if(Math.hypot(control.x-p.x,control.y-p.y)<=18*canvas.width/Math.max(1,rect.width)){
+              nodeDrag={pointerId:e.pointerId,object,ringIndex:selectedRef.ringIndex,pointIndex:selectedRef.pointIndex,handleKey,changed:false};
+              e.preventDefault();return
+            }
+          }
+        }
+        let nearest=-1,nearestDistance=Infinity;
+        let nearestRef=null;
+        refs.forEach((ref,index)=>{const distance=Math.hypot(ref.point.x-p.x,ref.point.y-p.y);if(distance<nearestDistance){nearest=index;nearestRef=ref;nearestDistance=distance}});
+        if(nearestDistance<=18*canvas.width/Math.max(1,rect.width)){
+          nodeEditIndex=nearest;nodeDrag={pointerId:e.pointerId,object,ringIndex:nearestRef.ringIndex,pointIndex:nearestRef.pointIndex,changed:false};render()
+        }
+        e.preventDefault();return
+      }
+    }
     if(tool==='select'&&beginRotationControl(p))return;
-    if(!['select','eyedropper','fill','lasso','magic','blur'].includes(tool)&&layers.find(layer=>layer.id===activeLayer)?.locked){notify('Активный слой заблокирован');return}
+    if(!['select','eyedropper','fill','lasso','polygonLasso','quick','smartSplit','magic','blur','cloneStamp'].includes(tool)&&layers.find(layer=>layer.id===activeLayer)?.locked){notify('Активный слой заблокирован');return}
     if(tool==='lasso'){
       lassoSelection={points:[p],mode:selectionOperationForEvent(e)};
       return
     }
+    if(tool==='polygonLasso'){
+      if(!lassoSelection?.polygon)lassoSelection={points:[p],cursor:p,mode:selectionOperationForEvent(e),polygon:true};
+      else{
+        const first=lassoSelection.points[0],last=lassoSelection.points[lassoSelection.points.length-1],rect=canvas.getBoundingClientRect(),closeTolerance=Math.max(8,12*canvas.width/Math.max(1,rect.width));
+        if(lassoSelection.points.length>=3&&Math.hypot(p.x-first.x,p.y-first.y)<=closeTolerance){finishPolygonLasso();return}
+        if(Math.hypot(p.x-last.x,p.y-last.y)>=2)lassoSelection.points.push(p);
+        lassoSelection.cursor=p
+      }
+      render();return
+    }
+    if(tool==='quick'){
+      quickSelection={points:[p],mode:selectionOperationForEvent(e)};
+      render();return
+    }
+    if(tool==='smartSplit'){
+      smartSplitStroke={points:[p]};render();return
+    }
+    if(tool==='cloneStamp'){
+      const image=currentSelection().find(object=>object.type==='image'&&typeof object.src==='string');
+      if(!image){notify('Выберите растровое изображение для штампа клонирования');return}
+      if(image.locked||layers.find(layer=>layer.id===image.layer)?.locked){notify('Снимите блокировку изображения и его слоя');return}
+      const local=imageLocalPoint(image,p),width=Number(image.x2)-Number(image.x),height=Number(image.y2)-Number(image.y);
+      if(!local||local.x<0||local.x>width||local.y<0||local.y>height){notify('Кликните внутри границ выбранного изображения');return}
+      if(e.altKey){
+        e.preventDefault();cloneStampSource={imageId:image.id,source:image.src,x:local.x,y:local.y};
+        notify('Источник штампа задан; проведите кистью по области ретуши');render();return
+      }
+      if(!cloneStampSource||cloneStampSource.imageId!==image.id||cloneStampSource.source!==image.src){
+        notify('Задайте источник штампа: удерживайте Alt и щёлкните по изображению');return
+      }
+      const base=imageCache.get(image.src);
+      if(!base?.complete||!base.naturalWidth){notify('Дождитесь загрузки изображения перед ретушью');return}
+      cloneStampStroke={pointerId:e.pointerId,object:image,source:image.src,sourcePoint:{x:cloneStampSource.x,y:cloneStampSource.y},points:[local],worldPoints:[p],brushSize:Math.max(1,Math.min(80,Number($('brushSize').value)||8))}
+      return
+    }
     if(tool==='select'||tool==='eyedropper'){
       let found=[...currentObjects()].reverse().find(o=>isSelectableObject(o)&&hit(p,o));
-      if(tool==='eyedropper'&&found){strokeColor.value=found.stroke||'#24242a';return}
+      if(tool==='eyedropper'){
+        let color=null;
+        if(found){
+          color=(found.fillEnabled!==false&&found.fill&&/^#[0-9a-f]{6}$/i.test(found.fill)?found.fill:(found.stroke||null));
+        }else{
+          const pixel=ctx.getImageData(Math.max(0,Math.min(canvas.width-1,Math.floor(p.x))),Math.max(0,Math.min(canvas.height-1,Math.floor(p.y))),1,1).data;
+          if(pixel[3]>0)color=`#${[pixel[0],pixel[1],pixel[2]].map(value=>value.toString(16).padStart(2,'0')).join('')}`
+        }
+        if(color){
+          const tab=document.querySelector('[data-color-tab].selected')?.dataset.colorTab||'fill';
+          const target=tab==='stroke'?strokeColor:tab==='fill'?fillColor:$('shadowColor');
+          target.value=color;target.dispatchEvent(new Event('input',{bubbles:true}));
+          settings.color_history=[color,...settings.color_history.filter(item=>item!==color)].slice(0,16);save();renderColorSwatches();notify(`Цвет ${color} добавлен в историю`);
+        }
+        setTool('select');return
+      }
       if(tool==='select'&&found?.generatedTween&&!layers.find(layer=>layer.id===found.layer)?.locked){
         snapshot();
         const key=cloneObjectToFrame(found,currentFrame);
@@ -1422,7 +2493,7 @@
     }
     if(tool==='fill'){fillAt(p);return}
     if(tool==='text'){openTextEditor(snapPoint(p));return}
-    if(tool==='magic'){notify('Быстрое выделение ещё не реализовано');return}
+    if(tool==='magic'){magicSelectAt(p,e);return}
     if(tool==='blur'){
       const editable=currentObjects().filter(o=>!o.isEraser&&o.type!=='eraser'&&!o.generatedTween&&!o.locked&&!layers.find(layer=>layer.id===o.layer)?.locked);
       if(!editable.length){notify('На кадре нет разблокированных объектов для размытия');return}
@@ -1431,7 +2502,14 @@
     const freehandTool=['brush','pencil','eraser'].includes(tool),rawStart={...p};
     p=snapPoint(p);drawing=true;start=p;const shapeType=freehandTool?'stroke':tool;
     const pointerPressure=$('pressure').checked&&e.pointerType!=='mouse'?e.pressure:1;
-    preview={id:crypto.randomUUID(),type:shapeType,isEraser:tool==='eraser'||undefined,x:p.x,y:p.y,x2:p.x,y2:p.y,points:[{...p,pressure:pointerPressure}],rawPoints:freehandTool?[{...rawStart,pressure:pointerPressure}]:undefined,pressureEnabled:$('pressure').checked,stroke:tool==='eraser'?'#000000':strokeColor.value,fill:$('fillEnabled').checked?fillColor.value:'transparent',fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,strokeEnabled:true,width:freehandTool?Math.max(1,Math.min(80,Number($('brushSize').value)||8)):settings.shape_stroke_width,opacity:Number($('opacity').value),dash:$('strokeStyle').value==='solid'?'solid':$('strokeStyle').value,shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};
+    preview={id:crypto.randomUUID(),type:shapeType,isEraser:tool==='eraser'||undefined,x:p.x,y:p.y,x2:p.x,y2:p.y,points:[{...p,pressure:pointerPressure}],rawPoints:freehandTool?[{...rawStart,pressure:pointerPressure}]:undefined,pressureEnabled:$('pressure').checked,stroke:tool==='eraser'?'#000000':strokeColor.value,fill:$('fillEnabled').checked?fillColor.value:'transparent',fillEnabled:$('fillEnabled').checked,fillOpacity:settings.fill_opacity??100,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,fillPattern:$('fillEnabled').checked?patternForObject():null,strokeEnabled:true,strokeOpacity:settings.stroke_opacity??100,width:freehandTool?Math.max(1,Math.min(80,Number($('brushSize').value)||8)):settings.shape_stroke_width,opacity:Number($('opacity').value),dash:$('strokeStyle').value==='solid'?'solid':$('strokeStyle').value,shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};
+    if((tool==='brush'||tool==='pencil')&&['inside','outside'].includes(settings.brush_mode)){
+      try{
+        const clipMask=createBrushClipMask(p);preview.clipMaskCanvas=clipMask.canvas;preview.clipMaskData=clipMask.dataUrl
+      }catch(error){
+        drawing=false;start=null;preview=null;notify(error.message||'Не удалось создать маску кисти');render();return
+      }
+    }
     if(shapeType==='rect'||shapeType==='roundrect')preview.cornerRadius=shapeType==='roundrect'?18:0;
   });
   $('canvasStage').addEventListener('pointerdown',event=>{
@@ -1456,6 +2534,39 @@
   window.addEventListener('blur',()=>{spacePanning=false;$('canvasStage').classList.remove('space-pan')});
   canvas.addEventListener('pointermove',e=>{
     const p=point(e);
+    if(nodeDrag&&e.pointerId===nodeDrag.pointerId){
+      const {object,ringIndex,pointIndex,handleKey}=nodeDrag,rings=polygonRings(object),vertex=rings[ringIndex]?.[pointIndex];
+      if(vertex){
+        if(handleKey){
+          const nextHandle={x:p.x-vertex.x,y:p.y-vertex.y},previous=vertex[handleKey];
+          if(previous.x!==nextHandle.x||previous.y!==nextHandle.y){
+            if(!nodeDrag.changed){snapshot();nodeDrag.changed=true}
+            vertex[handleKey]=nextHandle;
+            if(!e.altKey)vertex[handleKey==='inHandle'?'outHandle':'inHandle']={x:-nextHandle.x,y:-nextHandle.y}
+          }
+        }else if(vertex.x!==p.x||vertex.y!==p.y){
+          if(!nodeDrag.changed){snapshot();nodeDrag.changed=true}
+          vertex.x=p.x;vertex.y=p.y
+        }
+        if(nodeDrag.changed){
+          storePolygonRings(object,rings);
+          nodeEditIndex=polygonNodeRefs(object).findIndex(ref=>ref.ringIndex===ringIndex&&ref.pointIndex===pointIndex);
+          scheduleRender()
+        }
+      }
+      return
+    }
+    if(cloneStampStroke&&e.pointerId===cloneStampStroke.pointerId){
+      const local=imageLocalPoint(cloneStampStroke.object,p);
+      if(local){
+        const previous=cloneStampStroke.points[cloneStampStroke.points.length-1];
+        if(Math.hypot(local.x-previous.x,local.y-previous.y)>=1){
+          if(cloneStampStroke.points.length<8192){cloneStampStroke.points.push(local);cloneStampStroke.worldPoints.push(p)}
+          else{cloneStampStroke.points[cloneStampStroke.points.length-1]=local;cloneStampStroke.worldPoints[cloneStampStroke.worldPoints.length-1]=p}
+        }
+      }
+      scheduleRender();return
+    }
     if(blurStroke){
       const previous=blurStroke.points[blurStroke.points.length-1];
       if(Math.hypot(p.x-previous.x,p.y-previous.y)>=2)blurStroke.points.push(p);
@@ -1481,14 +2592,30 @@
           o.width=(original.width||8)*Math.max(sx,sy);
         }else if(original.type==='text'){
           o.x=left;o.y=top;o.textSize=Math.max(8,(original.textSize||36)*sy);o.x2=left+newW;o.y2=top+newH;
-        }else{o.x=left;o.y=top;o.x2=right;o.y2=bottom}
+        }else if(original.type==='polygon'&&polygonRings(original).length){
+          const transformPoint=point=>({x:left+(point.x-b.x)*sx,y:top+(point.y-b.y)*sy});
+          storePolygonRings(o,polygonRings(original).map(ring=>ring.map(point=>transformPolygonNode(point,transformPoint))))
+        }else{
+          o.x=left;o.y=top;o.x2=right;o.y2=bottom;
+        }
         if(original.blurEffects)o.blurEffects=original.blurEffects.map(effect=>({...effect,strokes:(effect.strokes||[]).map(points=>points.map(point=>({x:left+(point.x-b.x)*sx,y:top+(point.y-b.y)*sy})))}));
       }
       scheduleRender();return;
     }
     if(lassoSelection){
+      if(lassoSelection.polygon){lassoSelection.cursor=p;scheduleRender();return}
       const previous=lassoSelection.points[lassoSelection.points.length-1];
       if(Math.hypot(p.x-previous.x,p.y-previous.y)>=2)lassoSelection.points.push(p);
+      scheduleRender();return
+    }
+    if(quickSelection){
+      const previous=quickSelection.points[quickSelection.points.length-1];
+      if(Math.hypot(p.x-previous.x,p.y-previous.y)>=2)quickSelection.points.push(p);
+      scheduleRender();return
+    }
+    if(smartSplitStroke){
+      const previous=smartSplitStroke.points[smartSplitStroke.points.length-1];
+      if(Math.hypot(p.x-previous.x,p.y-previous.y)>=2)smartSplitStroke.points.push(p);
       scheduleRender();return
     }
     if(marquee){marquee.end=p;scheduleRender();return}
@@ -1503,7 +2630,7 @@
       }
       if(dx||dy){
         if(!movingDirty){snapshot();movingDirty=true}
-        selection.forEach(object=>{if(object.type==='stroke'||object.type==='blur'||object.type==='eraser')object.points.forEach(q=>{q.x+=dx;q.y+=dy});else{object.x+=dx;object.y+=dy;if(object.x2!==undefined){object.x2+=dx;object.y2+=dy}}translateBlurEffects(object,dx,dy)})
+        selection.forEach(object=>translateObjectGeometry(object,dx,dy))
       }
       moveLast=p;scheduleRender();return
     }
@@ -1538,7 +2665,22 @@
     }
     scheduleRender();
   });
+  function finishNodeDrag(){
+    if(!nodeDrag)return;
+    const changed=nodeDrag.changed;nodeDrag=null;
+    if(changed)finishChange();else render()
+  }
   canvas.addEventListener('pointerup',e=>{
+    if(cloneStampStroke&&e.pointerId===cloneStampStroke.pointerId){
+      const stroke=cloneStampStroke;cloneStampStroke=null;
+      const local=imageLocalPoint(stroke.object,point(e));
+      if(local){
+        const previous=stroke.points[stroke.points.length-1];
+        if(Math.hypot(local.x-previous.x,local.y-previous.y)>=1&&stroke.points.length<8192){stroke.points.push(local);stroke.worldPoints.push(point(e))}
+      }
+      finishCloneStamp(stroke);return
+    }
+    if(nodeDrag&&e.pointerId===nodeDrag.pointerId){finishNodeDrag();return}
     if(blurStroke){
       const stroke=blurStroke;blurStroke=null;
       const radius=Math.max(1,Math.min(80,Number($('blurRadius').value)||8)),size=Math.max(1,Math.min(80,Number($('brushSize').value)||8));
@@ -1550,22 +2692,20 @@
       });
       if(!targets.length){render();return}
       snapshot();
+      const blurType=['gaussian','motion','surface'].includes(settings.blur_type)?settings.blur_type:'gaussian';
       targets.forEach(target=>{
         target.blurEffects=Array.isArray(target.blurEffects)?target.blurEffects:[];
-        target.blurEffects.push({radius,size,strokes:[stroke.points]});
+        target.blurEffects.push({radius,size,type:blurType,strokes:[stroke.points]});
         if(target.blurEffects.length>24)target.blurEffects.shift()
       });
       selectedIds=new Set(targets.map(t=>t.id));selectedId=targets[targets.length-1].id;markLearningComplete('Размыть объект');finishChange();return
     }
+    if(quickSelection){finishQuickSelection();return}
+    if(smartSplitStroke){finishSmartSplit();return}
     if(transformState){transformState=null;finishChange();return}
     if(lassoSelection){
-      const {points,mode}=lassoSelection;lassoSelection=null;
-      if(points.length>=3){
-        const matches=currentObjects().filter(object=>isSelectableObject(object)&&lassoIntersectsObject(points,object)).map(object=>object.id);
-        setSelectionOperation(matches,mode);
-        materializeGeneratedSelection();
-      }
-      render();return
+      if(lassoSelection.polygon)return;
+      finishFreeLassoSelection();return
     }
     if(marquee){
       const r=marquee,x1=Math.min(r.start.x,r.end.x),y1=Math.min(r.start.y,r.end.y),x2=Math.max(r.start.x,r.end.x),y2=Math.max(r.start.y,r.end.y),matches=[];
@@ -1585,6 +2725,10 @@
     const straightStroke=isStroke&&!preview.isEraser&&preview.straightConstrained?preview:null;
     const diagonalStroke=!straightStroke&&isStroke&&!preview.isEraser?snapStraightDiagonalStroke(preview,preview.rawPoints):null;
     let committed=straightStroke||diagonalStroke||(isStroke&&!preview.isEraser?snapStrokeToGrid(smoothStroke(preview)):preview);
+    if(committed.clipMaskCanvas){
+      try{committed=rasterizeClippedStroke(committed)}
+      catch(error){preview=null;render();notify(error.message||'Не удалось сохранить ограниченный мазок');return}
+    }
     if(committed.rawPoints||committed.straightConstrained){committed={...committed};delete committed.rawPoints;delete committed.straightConstrained}
     preview=null;
     if(committed.isEraser){
@@ -1595,7 +2739,34 @@
     }
     snapshot();objects.push(committed);selectedIds=new Set([committed.id]);selectedId=committed.id;markLearningComplete(isStroke?'Выбрать инструмент':'Нарисовать фигуру');finishChange();
   });
-  canvas.addEventListener('pointercancel',()=>{if(blurStroke){blurStroke=null;render()}});
+  canvas.addEventListener('dblclick',event=>{
+    if(lassoSelection?.polygon){event.preventDefault();finishPolygonLasso();return}
+    const p=point(event),selected=selectionContents(currentSelection()).find(object=>object.type==='polygon'&&polygonRings(object).length);
+    if(!selected){nodeEditObjectId=null;nodeEditIndex=-1;render();return}
+    const refs=polygonNodeRefs(selected),tolerance=18*canvas.width/Math.max(1,canvas.getBoundingClientRect().width);
+    let nearest=-1,nearestDistance=Infinity;
+    refs.forEach((ref,index)=>{const distance=Math.hypot(ref.point.x-p.x,ref.point.y-p.y);if(distance<nearestDistance){nearest=index;nearestDistance=distance}});
+    if(nodeEditObjectId===selected.id){
+      if(nearestDistance<=tolerance){nodeEditIndex=nearest;render();return}
+      const rings=polygonRings(selected);let closest=null,baseIndex=0;
+      rings.forEach((ring,ringIndex)=>{
+        const nearest=FloxVectorGeometry.closestPointOnRing(ring,p);
+        if(nearest&&(!closest||nearest.distance<closest.distance))closest={...nearest,ringIndex,distance:Math.sqrt(nearest.distance),baseIndex};
+        baseIndex+=ring.length
+      });
+      if(closest&&closest.distance<=tolerance){
+        const split=FloxVectorGeometry.splitRingSegment(rings[closest.ringIndex],closest.index,closest.t);
+        snapshot();rings[closest.ringIndex]=split.ring;storePolygonRings(selected,rings);
+        nodeEditIndex=closest.baseIndex+split.index;finishChange();notify('Узел добавлен на контур');return
+      }
+      nodeEditObjectId=null;nodeEditIndex=-1;notify('Редактирование узлов завершено');render();return
+    }
+    if(nearestDistance<=tolerance){
+      nodeEditObjectId=selected.id;nodeEditIndex=nearest;
+      notify('Узлы: двойной щелчок по контуру добавляет точку; S сглаживает, C делает угол; Alt при перетаскивании касательной разрывает её симметрию; Delete удаляет узел');render()
+    }
+  });
+  canvas.addEventListener('pointercancel',event=>{if(cloneStampStroke&&event.pointerId===cloneStampStroke.pointerId){cloneStampStroke=null;render();return}if(nodeDrag&&event.pointerId===nodeDrag.pointerId){finishNodeDrag();return}if(blurStroke){blurStroke=null;render()}if(quickSelection){quickSelection=null;render()}if(smartSplitStroke){smartSplitStroke=null;render()}if(lassoSelection?.polygon){lassoSelection=null;render()}});
   function finishChange(){
     clearRenderCaches();
     for(const layerId of new Set(objects.filter(object=>object.frame===currentFrame).map(object=>object.layer)))setBlankKeyframe(layerId,currentFrame,false);
@@ -1653,6 +2824,9 @@
     if(object.type==='line'){
       const start=transformPoint({x:object.x,y:object.y}),end=transformPoint({x:object.x2,y:object.y2});
       object.x=start.x;object.y=start.y;object.x2=end.x;object.y2=end.y;object.rotation=0
+    }else if(object.type==='polygon'&&polygonRings(object).length){
+      storePolygonRings(object,polygonRings(object).map(ring=>ring.map(point=>transformPolygonNode(point,transformPoint))));
+      object.width=(Number(object.width)||0)*Math.sqrt(Math.abs(scaleX*scaleY));object.rotation=0
     }else if(['stroke','blur','eraser'].includes(object.type)){
       object.points=(object.points||[]).map(transformPoint);
       object.width=(Number(object.width)||8)*Math.sqrt(Math.abs(scaleX*scaleY));object.rotation=0
@@ -1870,6 +3044,27 @@
     if(!$('canvasContextMenu').classList.contains('hidden')&&!event.target.closest('#canvasContextMenu'))hideCanvasContextMenu();
   });
   document.addEventListener('keydown',event=>{
+    if(nodeEditObjectId&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&/^[sc]$/i.test(event.key)&&!/INPUT|TEXTAREA|SELECT/.test(event.target?.tagName||'')){
+      const object=objects.find(item=>item.id===nodeEditObjectId),reference=object&&polygonNodeRefs(object)[nodeEditIndex];
+      if(reference){
+        event.preventDefault();event.stopImmediatePropagation();
+        const rings=polygonRings(object),smooth=event.key.toLowerCase()==='s';
+        rings[reference.ringIndex]=FloxVectorGeometry.setSmoothNode(rings[reference.ringIndex],reference.pointIndex,smooth);
+        snapshot();storePolygonRings(object,rings);finishChange();
+        notify(smooth?'Узел сглажен: перетаскивайте касательные; Alt разрывает симметрию':'Узел сделан угловым');return
+      }
+    }
+    if(event.key==='Delete'&&nodeEditObjectId&&nodeEditIndex>=0&&!/INPUT|TEXTAREA|SELECT/.test(event.target?.tagName||'')){
+      const object=objects.find(item=>item.id===nodeEditObjectId),reference=object&&polygonNodeRefs(object)[nodeEditIndex];
+      if(reference){
+        event.preventDefault();event.stopImmediatePropagation();
+        const rings=polygonRings(object),ring=rings[reference.ringIndex];
+        if(ring.length<=3){notify('В контуре должны остаться минимум 3 узла');return}
+        snapshot();ring.splice(reference.pointIndex,1);storePolygonRings(object,rings);
+        nodeEditIndex=Math.min(nodeEditIndex,polygonNodeRefs(object).length-1);finishChange()
+      }
+      return
+    }
     if(event.key==='Escape')hideCanvasContextMenu();
   });
   function executeShortcut(id){if(id==='tool-pressure'){setTool('brush');$('pressure').checked=!$('pressure').checked;return}const toolId=id.startsWith('tool-')?id.slice(5):null;if(toolId){setTool(toolId);return}
@@ -1922,6 +3117,8 @@
       case'fill':toggleSelectionFill();break;
       case'removeFill':removeSelectionFill();break;
       case'removeStroke':removeSelectionStroke();break;
+      case'curveSmoothingToggle':setCurveSmoothingEnabled(!settings.curve_smoothing_enabled);break;
+      case'straightenSelectedStrokes':$('straightenButton').click();break;
       default:if(id.startsWith('opacity-')){const opacity=Number(id.slice(8)),selection=currentSelection();if(selection.length){snapshot();selection.forEach(object=>object.opacity=opacity);finishChange()}$('objectOpacity').value=opacity;$('objectOpacityValue').textContent=`${opacity}%`;break}
     }
   }
@@ -2157,10 +3354,12 @@
     }
     if(event.repeat)return false;
     const paletteOpen=!$('paletteModal').classList.contains('hidden'),managerOpen=!$('managerModal').classList.contains('hidden'),settingsOpen=!$('settingsModal').classList.contains('hidden');
-    if(event.key==='Escape'){if(paletteOpen)$('paletteModal').classList.add('hidden');else if(managerOpen)$('managerModal').classList.add('hidden');else if(settingsOpen)$('settingsModal').classList.add('hidden');else $('assistantPanel').classList.add('hidden');return true}
+    if(event.key==='Escape'){if(lassoSelection?.polygon){lassoSelection=null;render();event.preventDefault();return true}if(smartSplitStroke){smartSplitStroke=null;render();event.preventDefault();return true}if(paletteOpen)$('paletteModal').classList.add('hidden');else if(managerOpen)$('managerModal').classList.add('hidden');else if(settingsOpen)$('settingsModal').classList.add('hidden');else $('assistantPanel').classList.add('hidden');return true}
     if(paletteOpen){if(event.key==='ArrowDown'||event.key==='ArrowUp'){movePaletteSelection(event.key==='ArrowDown'?1:-1);event.preventDefault();return true}if(event.key==='Enter'){activatePaletteSelection();event.preventDefault();return true}}
     if(isTextEntry(event.target))return false;
     if(managerOpen||settingsOpen)return false;
+    if(event.ctrlKey&&event.key==='Enter'&&lassoSelection&&!lassoSelection.polygon){finishFreeLassoSelection();event.preventDefault();return true}
+    if(lassoSelection?.polygon&&event.key==='Enter'){finishPolygonLasso();event.preventDefault();return true}
     const shortcut=normalizeShortcut(event);if(!shortcut)return false;
     for(const item of shortcutDefaults){if(getActiveShortcutBindings(item).includes(shortcut)&&runConfiguredShortcut(item,shortcut,event))return true}
     return false}
@@ -2168,8 +3367,8 @@
   function renderCommandPalette(){const results=$('paletteResults');results.replaceChildren();const commands=shortcutDefaults.filter(item=>{const query=$('paletteSearch').value.toLowerCase();return !query||`${item.title} ${item.category}`.toLowerCase().includes(query)});if(!commands.length){const empty=document.createElement('div');empty.className='palette-empty';empty.textContent='Команды не найдены';results.appendChild(empty);return}paletteIndex=Math.max(0,Math.min(paletteIndex,commands.length-1));commands.forEach((item,index)=>{const button=document.createElement('button');button.type='button';button.className='palette-command'+(index===paletteIndex?' active':'');button.textContent=item.title;const categoryLabel=document.createElement('small');categoryLabel.textContent=item.category;button.appendChild(categoryLabel);button.onclick=()=>{ $('paletteModal').classList.add('hidden');executeShortcut(item.id)};results.appendChild(button)})}
   function movePaletteSelection(delta){const count=$('paletteResults').querySelectorAll('.palette-command').length;if(!count)return;paletteIndex=(paletteIndex+delta+count)%count;renderCommandPalette()}
   function activatePaletteSelection(){const button=$('paletteResults').querySelectorAll('.palette-command')[paletteIndex];button?.click()}
-  function showShortcutHelp(){showManager('Рабочие сочетания клавиш');const body=$('managerBody');const text=document.createElement('p');text.className='manager-confirm';text.textContent='Сохранение: Ctrl+S · Отмена: Ctrl+Z · Повтор: Ctrl+Shift+Z или Ctrl+Y · Кисть: B · Фигуры: R, O, L · Кадр: F5 · Воспроизведение: Space. Все сочетания можно найти и переназначить в Настройки → Горячие клавиши.';const button=document.createElement('button');button.type='button';button.className='wide-button';button.textContent='Открыть раскладку';button.onclick=()=>{$('managerModal').classList.add('hidden');$('settingsButton').click();document.querySelector('[data-settings-tab="shortcuts"]').click()};body.append(text,button)}
-  function openTextEditor(position){showManager('Добавить текст');const form=document.createElement('form');form.className='manager-form';const input=document.createElement('input');input.name='text';input.maxLength=100000;input.required=true;input.placeholder='Введите текст';const submit=document.createElement('button');submit.type='submit';submit.textContent='Добавить';form.append(input,submit);form.onsubmit=event=>{event.preventDefault();snapshot();const object={id:crypto.randomUUID(),type:'text',x:position.x,y:position.y,text:input.value,stroke:strokeColor.value,fill:fillColor.value,fillEnabled:$('fillEnabled').checked,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,width:settings.shape_stroke_width,textSize:Number($('brushSize').value)*4,opacity:Number($('opacity').value),shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};objects.push(object);selectedIds=new Set([object.id]);selectedId=object.id;$('managerModal').classList.add('hidden');finishChange()};$('managerBody').appendChild(form);input.focus()}
+  function showShortcutHelp(){showManager('Рабочие сочетания клавиш');const body=$('managerBody');const text=document.createElement('p');text.className='manager-confirm';text.textContent='Сохранение: Ctrl+S · Отмена: Ctrl+Z · Повтор: Ctrl+Shift+Z или Ctrl+Y · Кисть: B · Волшебная палочка: W · Фигуры: R, O, L · Кадр: F5 · Воспроизведение: Space. Все сочетания можно найти и переназначить в Настройки → Горячие клавиши.';const button=document.createElement('button');button.type='button';button.className='wide-button';button.textContent='Открыть раскладку';button.onclick=()=>{$('managerModal').classList.add('hidden');$('settingsButton').click();document.querySelector('[data-settings-tab="shortcuts"]').click()};body.append(text,button)}
+  function openTextEditor(position){showManager('Добавить текст');const form=document.createElement('form');form.className='manager-form';const input=document.createElement('input');input.name='text';input.maxLength=100000;input.required=true;input.placeholder='Введите текст';const submit=document.createElement('button');submit.type='submit';submit.textContent='Добавить';form.append(input,submit);form.onsubmit=event=>{event.preventDefault();snapshot();const object={id:crypto.randomUUID(),type:'text',x:position.x,y:position.y,text:input.value,stroke:strokeColor.value,fill:fillColor.value,fillEnabled:$('fillEnabled').checked,fillOpacity:settings.fill_opacity??100,fillGradient:$('fillEnabled').checked&&settings.fill_gradient_enabled?gradientForObject():undefined,fillPattern:$('fillEnabled').checked?patternForObject():null,strokeOpacity:settings.stroke_opacity??100,width:settings.shape_stroke_width,textSize:Number($('brushSize').value)*4,opacity:Number($('opacity').value),shadowEnabled:settings.shadow_enabled===true,shadowColor:settings.shadow_color,layer:activeLayer,frame:currentFrame};objects.push(object);selectedIds=new Set([object.id]);selectedId=object.id;$('managerModal').classList.add('hidden');finishChange()};$('managerBody').appendChild(form);input.focus()}
   $('undoButton').onclick=()=>{if(!history.length)return;redoStack.push(JSON.stringify({objects,frameStates,frameCount,currentFrame,layers,settings}));const s=JSON.parse(history.pop());objects=s.objects;frameStates=s.frameStates;frameCount=s.frameCount;currentFrame=s.currentFrame;layers=s.layers||layers;settings=s.settings||settings;syncTimelineControls();finishChange()};
   $('redoButton').onclick=()=>{if(!redoStack.length)return;history.push(JSON.stringify({objects,frameStates,frameCount,currentFrame,layers,settings}));const s=JSON.parse(redoStack.pop());objects=s.objects;frameStates=s.frameStates;frameCount=s.frameCount;currentFrame=s.currentFrame;layers=s.layers||layers;settings=s.settings||settings;syncTimelineControls();finishChange()};
   $('opacity').oninput=e=>{$('opacityValue').textContent=e.target.value+'%'};
@@ -2182,6 +3381,34 @@
     if(selection.length){beginObjectOpacityEdit();selection.forEach(object=>object.opacity=Number(e.target.value));objectOpacityChanged=true;render();markLearningComplete('Изменить прозрачность')}
   };
   $('objectOpacity').onchange=()=>{if(!objectOpacityEditing)return;if(objectOpacityChanged)finishChange();else history.pop();objectOpacityEditing=false;objectOpacityChanged=false};
+  let strokeOpacityChanged=false;
+  const beginStrokeOpacityEdit=()=>{if(!strokeOpacityEditing&&editableSelection(selectionContents(currentSelection())).length){snapshot();strokeOpacityEditing=true;strokeOpacityChanged=false}};
+  $('strokeOpacity').oninput=e=>{
+    const value=Math.max(0,Math.min(100,Number(e.target.value)||0));
+    $('strokeOpacityValue').textContent=`${value}%`;
+    const selection=editableSelection(selectionContents(currentSelection()));
+    if(selection.length){beginStrokeOpacityEdit();selection.forEach(object=>object.strokeOpacity=value);strokeOpacityChanged=true;render()}
+    else if(!currentSelection().length){settings.stroke_opacity=value;save()}
+  };
+  $('strokeOpacity').onchange=()=>{
+    if(!strokeOpacityEditing)return;
+    if(strokeOpacityChanged)finishChange();else history.pop();
+    strokeOpacityEditing=false;strokeOpacityChanged=false
+  };
+  let fillOpacityChanged=false;
+  const beginFillOpacityEdit=()=>{if(!fillOpacityEditing&&editableSelection(selectionContents(currentSelection())).length){snapshot();fillOpacityEditing=true;fillOpacityChanged=false}};
+  $('fillOpacity').oninput=e=>{
+    const value=Math.max(0,Math.min(100,Number(e.target.value)||0));
+    $('fillOpacityValue').textContent=`${value}%`;
+    const selection=editableSelection(selectionContents(currentSelection()));
+    if(selection.length){beginFillOpacityEdit();selection.forEach(object=>object.fillOpacity=value);fillOpacityChanged=true;render()}
+    else if(!currentSelection().length){settings.fill_opacity=value;save()}
+  };
+  $('fillOpacity').onchange=()=>{
+    if(!fillOpacityEditing)return;
+    if(fillOpacityChanged)finishChange();else history.pop();
+    fillOpacityEditing=false;fillOpacityChanged=false
+  };
   $('brushSize').onchange=e=>{
     const shapeWidth=toolUsesShapeStrokeWidth(tool),fallback=shapeWidth?4:8;
     const value=Number(e.target.value);
@@ -2189,7 +3416,11 @@
     if(shapeWidth)settings.shape_stroke_width=normalized;else settings.brush_size=normalized;
     e.target.value=normalized;save()
   };
+  $('brushMode').onchange=e=>{settings.brush_mode=e.target.value;syncBrushMaskControls();save()};
+  $('brushMaskSource').onchange=e=>{settings.brush_mask_source=e.target.value;syncBrushMaskControls();save()};
+  $('brushMaskLayer').onchange=e=>{settings.brush_mask_layer=e.target.value;save()};
   $('blurRadius').onchange=e=>{settings.blur_radius=Math.max(1,Math.min(80,Number(e.target.value)||8));e.target.value=settings.blur_radius;save()};
+  $('blurType').onchange=e=>{settings.blur_type=['gaussian','motion','surface'].includes(e.target.value)?e.target.value:'gaussian';save()};
   let layerOpacityEditing=false;
   $('layerOpacity').onpointerdown=()=>{if(!layerOpacityEditing){snapshot();layerOpacityEditing=true}};
   $('layerOpacity').onkeydown=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key)&&!layerOpacityEditing){snapshot();layerOpacityEditing=true}};
@@ -2209,7 +3440,7 @@
       colorEditChanged=true;
       settings[settingKey]=$(control).value;
       editableSelection(selectionContents(currentSelection())).forEach(object=>{object[key]=$(control).value});
-      render()
+      render();updateContrast()
     };
     $(control).onchange=finishColorEdit;$(control).onblur=finishColorEdit
   });
@@ -2262,9 +3493,214 @@
   $('strokeStyle').onchange=e=>{const selection=editableSelection(selectionContents());if(!selection.length)return;snapshot();selection.forEach(object=>object.dash=e.target.value);finishChange()};
   $('removeFill').onclick=removeSelectionFill;
   $('removeStroke').onclick=removeSelectionStroke;
+  function applyImageAdjustmentPreset(mode){
+    const selection=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='image'&&typeof object.src==='string'&&object.src.startsWith('data:image/'));
+    if(!selection.length){notify('Выберите растровый объект для коррекции');return}
+    const setting=mode==='grayscale'?{saturation:-100}:mode==='vibrance'?{vibrance:80}:{contrast:28};
+    snapshot();
+    selection.forEach(object=>{object.imageAdjustments={...(object.imageAdjustments||{}),...setting}});
+    finishChange();
+    notify(mode==='grayscale'?'Применён неразрушающий чёрно-белый пресет':mode==='vibrance'?'Применён неразрушающий Vibrance':'Применён неразрушающий Levels')
+  }
+  $('adjustGrayscale').onclick=()=>applyImageAdjustmentPreset('grayscale');
+  $('adjustVibrance').onclick=()=>applyImageAdjustmentPreset('vibrance');
+  $('adjustLevels').onclick=()=>applyImageAdjustmentPreset('levels');
+  let imageRetouchEditing=false;
+  document.querySelectorAll('[data-image-adjustment]').forEach(control=>{
+    control.oninput=event=>{
+      const selection=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='image'&&typeof object.src==='string'&&object.src.startsWith('data:image/'));
+      if(!selection.length)return;
+      if(!imageRetouchEditing){snapshot();imageRetouchEditing=true}
+      const key=event.target.dataset.imageAdjustment,value=Number(event.target.value);
+      selection.forEach(object=>{object.imageAdjustments={...(object.imageAdjustments||{}),[key]:value}});
+      clearRenderCaches();
+      render()
+    };
+    control.onchange=()=>{
+      if(imageRetouchEditing){imageRetouchEditing=false;finishChange()}
+    }
+  });
+  $('resetImageAdjustments').onclick=()=>{
+    const selection=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='image'&&object.imageAdjustments);
+    if(!selection.length)return;
+    snapshot();selection.forEach(object=>delete object.imageAdjustments);finishChange();notify('Коррекция изображений сброшена')
+  };
+  $('importImageLut').onclick=()=>$('imageLutFile').click();
+  $('imageLutFile').onchange=event=>{
+    const file=event.target.files?.[0];event.target.value='';
+    if(!file)return;
+    if(file.size>2*1024*1024){notify('.cube-файл не должен превышать 2 МиБ');return}
+    if(currentProjectRole==='viewer'){notify('Проект открыт только для просмотра');return}
+    const selectedIds=new Set(editableSelection(selectionContents(currentSelection()))
+      .filter(object=>object.type==='image'&&typeof object.src==='string'&&object.src.startsWith('data:image/'))
+      .map(object=>object.id));
+    if(!selectedIds.size){notify('Выберите разблокированное изображение для LUT');return}
+    const reader=new FileReader();
+    reader.onerror=()=>notify('Не удалось прочитать .cube-файл');
+    reader.onload=()=>{
+      try{
+        const lut=window.FloxImageAdjustments.parseCube(String(reader.result||''));
+        const targets=editableSelection(selectionContents(currentSelection()))
+          .filter(object=>selectedIds.has(object.id)&&object.type==='image');
+        if(!targets.length){notify('Выбранные изображения больше недоступны');return}
+        snapshot();targets.forEach(object=>{object.imageLut=lut});finishChange();
+        notify(`3D LUT «${lut.title||file.name}» применён к ${targets.length} изображению(ям)`)
+      }catch(error){
+        notify(error instanceof Error?error.message:'Не удалось разобрать .cube-файл')
+      }
+    };
+    reader.readAsText(file)
+  };
+  $('resetImageLut').onclick=()=>{
+    const selection=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='image'&&object.imageLut);
+    if(!selection.length)return;
+    snapshot();selection.forEach(object=>delete object.imageLut);finishChange();notify('3D LUT удалён')
+  };
+  $('resetImageClone').onclick=()=>{
+    const selection=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='image'&&Array.isArray(object.cloneStrokes)&&object.cloneStrokes.length);
+    if(!selection.length)return;
+    snapshot();selection.forEach(object=>delete object.cloneStrokes);finishChange();notify('Мазки штампа очищены')
+  };
+  document.querySelectorAll('[data-model3d-rotation], [data-model3d-depth]').forEach(control=>{
+    control.oninput=event=>{
+      const models=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='model3d');
+      if(!models.length)return;
+      if(!model3dEditing){snapshot();model3dEditing=true}
+      const key=event.target.dataset.model3dRotation||'depth',value=Number(event.target.value);
+      models.forEach(object=>{object[key]=value});
+      clearRenderCaches();render()
+    };
+    control.onchange=()=>{
+      if(model3dEditing){model3dEditing=false;finishChange()}
+    }
+  });
+  $('model3dGeometry').onchange=event=>{
+    const models=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='model3d');
+    if(!models.length)return;
+    snapshot();models.forEach(object=>{object.geometry=event.target.value;if(event.target.value!=='custom')delete object.meshData});finishChange()
+  };
+  $('resetModel3d').onclick=()=>{
+    const models=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='model3d');
+    if(!models.length)return;
+    snapshot();models.forEach(object=>{object.geometry='cube';delete object.meshData;object.rotationX=24;object.rotationY=38;object.rotationZ=0;object.depth=1});finishChange();notify('Параметры 3D-модели сброшены')
+  };
+  $('importModel3d').onclick=()=>$('model3dFile').click();
+  $('model3dFile').onchange=event=>{
+    const file=event.target.files?.[0];event.target.value='';
+    if(!file)return;
+    if(file.size>5*1024*1024){notify('OBJ-файл не должен превышать 5 МиБ');return}
+    if(currentProjectRole==='viewer'){notify('Проект открыт только для просмотра');return}
+    if(layers.find(layer=>layer.id===activeLayer)?.locked){notify('Активный слой заблокирован');return}
+    const reader=new FileReader();
+    reader.onerror=()=>notify('Не удалось прочитать OBJ-файл');
+    reader.onload=()=>{
+      try{
+        const meshData=window.FloxModel3DGeometry.parseOBJ(String(reader.result||'')),size=480;
+        const object={
+          id:crypto.randomUUID(),type:'model3d',geometry:'custom',meshData,name:file.name.slice(0,160),
+          x:(canvas.width-size)/2,y:(canvas.height-size)/2,x2:(canvas.width+size)/2,y2:(canvas.height+size)/2,
+          opacity:Number($('opacity').value),fill:fillColor.value,stroke:strokeColor.value,
+          width:Math.max(1,Number(settings.shape_stroke_width)||1.5),layer:activeLayer,frame:currentFrame
+        };
+        snapshot();objects.push(object);selectedIds=new Set([object.id]);selectedId=object.id;finishChange();
+        notify(`OBJ-модель импортирована: ${meshData.vertices.length} вершин, ${meshData.faces.length} треугольников`)
+      }catch(error){
+        notify(error instanceof Error?error.message:'Не удалось разобрать OBJ-файл')
+      }
+    };
+    reader.readAsText(file)
+  };
+  $('exportModel3d').onclick=()=>{
+    const models=editableSelection(selectionContents(currentSelection())).filter(object=>object.type==='model3d');
+    if(models.length!==1){notify('Выберите одну 3D-модель для экспорта');return}
+    try{
+      const object=models[0],mesh=window.FloxModel3DGeometry.meshDataFor(object.geometry||'cube',object.meshData);
+      const contents=window.FloxModel3DGeometry.serializeOBJ(mesh,{
+        rotation:{x:object.rotationX??24,y:object.rotationY??38,z:object.rotationZ??0},depth:object.depth??1
+      }),url=URL.createObjectURL(new Blob([contents],{type:'text/plain;charset=utf-8'}));
+      const link=document.createElement('a'),base=String(object.name||'model').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/\.obj$/i,'')||'model';
+      link.href=url;link.download=`${base}.obj`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      notify('3D-модель экспортирована в OBJ')
+    }catch(error){
+      notify(error instanceof Error?error.message:'Не удалось экспортировать 3D-модель')
+    }
+  };
+  let mediaClipEditing=false,mediaClipChanged=false;
+  document.querySelectorAll('#mediaClipStart,#mediaClipDuration,#mediaClipVolume,#mediaClipFadeIn,#mediaClipFadeOut').forEach(control=>{
+    control.onfocus=()=>{mediaClipEditing=false;mediaClipChanged=false};
+    control.oninput=event=>{
+      const selection=editableSelection(selectionContents(currentSelection())).filter(isTimelineMedia);
+      if(!selection.length)return;
+      if(!mediaClipEditing){snapshot();mediaClipEditing=true}
+      const value=Number(event.target.value);
+      if(!Number.isFinite(value))return;
+      selection.forEach(object=>{
+        if(event.target.id==='mediaClipStart'){
+          const nextFrame=Math.max(1,Math.min(5000,Math.round(value)));
+          const nextDuration=Math.min(Math.max(1,Number(object.durationFrames)||1),5000-nextFrame+1);
+          object.audioVolumeKeyframes=FloxMediaAudio.fitVolumeKeyframes(object,nextFrame,nextDuration,true);
+          object.audioFadeInFrames=Math.min(object.audioFadeInFrames??0,nextDuration);
+          object.audioFadeOutFrames=Math.min(object.audioFadeOutFrames??0,nextDuration);
+          object.frame=nextFrame;object.durationFrames=nextDuration;
+          frameCount=Math.max(frameCount,object.frame+object.durationFrames-1)
+        }else if(event.target.id==='mediaClipDuration'){
+          const nextDuration=Math.max(1,Math.min(5000-object.frame+1,Math.round(value)));
+          object.audioVolumeKeyframes=FloxMediaAudio.fitVolumeKeyframes(object,object.frame,nextDuration,false);
+          object.audioFadeInFrames=Math.min(object.audioFadeInFrames??0,nextDuration);
+          object.audioFadeOutFrames=Math.min(object.audioFadeOutFrames??0,nextDuration);
+          object.durationFrames=nextDuration;
+          frameCount=Math.max(frameCount,object.frame+object.durationFrames-1)
+        }else if(event.target.id==='mediaClipFadeIn'){
+          object.audioFadeInFrames=Math.max(0,Math.min(Number(object.durationFrames)||1,Math.round(value)));
+          const player=timelineMediaPlayers.get(object.id);if(player)player.volume=FloxMediaAudio.effectiveVolumeAtFrame(object,currentFrame)/100
+        }else if(event.target.id==='mediaClipFadeOut'){
+          object.audioFadeOutFrames=Math.max(0,Math.min(Number(object.durationFrames)||1,Math.round(value)));
+          const player=timelineMediaPlayers.get(object.id);if(player)player.volume=FloxMediaAudio.effectiveVolumeAtFrame(object,currentFrame)/100
+        }else{
+          const currentVolume=Math.max(0,Math.min(100,value));
+          if(isMediaOnFrame(object,currentFrame)&&object.audioVolumeKeyframes?.length){
+            object.audioVolumeKeyframes=FloxMediaAudio.setVolumeKeyframe(object,currentFrame,currentVolume)
+          }else object.audioVolume=currentVolume;
+          const player=timelineMediaPlayers.get(object.id);if(player)player.volume=FloxMediaAudio.effectiveVolumeAtFrame(object,currentFrame)/100
+        }
+      });
+      mediaClipChanged=true;syncTimelineControls();clearRenderCaches();renderTimeline();render()
+    };
+    control.onchange=()=>{
+      if(mediaClipEditing&&mediaClipChanged){mediaClipEditing=false;mediaClipChanged=false;finishChange()}
+    }
+  });
+  $('addAudioVolumeKeyframe').onclick=()=>{
+    const selection=editableSelection(selectionContents(currentSelection())).filter(isTimelineMedia);
+    if(selection.length!==1||!isMediaOnFrame(selection[0],currentFrame)){notify('Выберите один активный аудио- или видеоклип на текущем кадре');return}
+    const object=selection[0];
+    try{
+      snapshot();
+      object.audioVolumeKeyframes=FloxMediaAudio.setVolumeKeyframe(object,currentFrame,Number($('mediaClipVolume').value));
+      finishChange();notify(`Ключ громкости установлен на кадре ${currentFrame}`)
+    }catch(error){notify(error.message);console.error('Could not set media volume keyframe',error)}
+  };
+  $('removeAudioVolumeKeyframe').onclick=()=>{
+    const selection=editableSelection(selectionContents(currentSelection())).filter(isTimelineMedia);
+    if(selection.length!==1||!isMediaOnFrame(selection[0],currentFrame)){notify('Выберите один активный аудио- или видеоклип на текущем кадре');return}
+    const object=selection[0];
+    try{
+      const keyframes=FloxMediaAudio.removeVolumeKeyframe(object,currentFrame);
+      if(keyframes.length===(object.audioVolumeKeyframes||[]).length)return;
+      snapshot();object.audioVolumeKeyframes=keyframes;finishChange();notify(`Ключ громкости удалён с кадра ${currentFrame}`)
+    }catch(error){notify(error.message);console.error('Could not remove media volume keyframe',error)}
+  };
   $('gradientEnabled').onchange=e=>{settings.fill_gradient_enabled=e.target.checked;save()};
   $('gradientType').onchange=e=>{settings.fill_gradient_type=e.target.value;save();render()};
   $('gradientAngle').onchange=e=>{settings.fill_gradient_angle=Math.max(-360,Math.min(360,Number(e.target.value)||0));e.target.value=settings.fill_gradient_angle;save();render()};
+  $('fillPattern').onchange=e=>{
+    settings.fill_pattern=['none','dots','grid','stripes','checker'].includes(e.target.value)?e.target.value:'none';
+    const selection=editableSelection(selectionContents(currentSelection()));
+    if(selection.length){snapshot();selection.forEach(object=>{object.fillPattern=patternForObject();object.fillEnabled=true});finishChange()}
+    else save();
+  };
+  $('fillPatternSize').onchange=e=>{settings.fill_pattern_size=Math.max(8,Math.min(128,Number(e.target.value)||24));e.target.value=settings.fill_pattern_size;save();render()};
+  $('fillPatternColor').oninput=e=>{settings.fill_pattern_color=e.target.value;save();render()};
   $('addGradientStop').onclick=()=>{
     const stops=settings.fill_gradient_stops.slice().sort((a,b)=>a.offset-b.offset);
     if(stops.length>=16){notify('В градиенте может быть не более 16 стопов');return}
@@ -2283,7 +3719,168 @@
     if(!selection.length){notify('Выберите фигуры на разблокированном слое');return}
     snapshot();selection.forEach(object=>delete object.fillGradient);settings.fill_gradient_enabled=false;$('gradientEnabled').checked=false;finishChange()
   };
-  document.querySelectorAll('[data-boolean]').forEach(b=>b.onclick=()=>notify('Булевы операции требуют векторного геометрического ядра и пока недоступны'));
+  function vectorBooleanOperation(operation){
+    const selection=currentSelection();
+    if(selection.length<2){notify('Выберите минимум два объекта для булевой операции');return}
+    if(selection.some(object=>!['rect','roundrect','ellipse','triangle','polygon','star'].includes(object.type))){notify('Булевы операции поддерживают только замкнутые векторные фигуры');return}
+    if(selection.some(object=>object.locked||layers.find(layer=>layer.id===object.layer)?.locked)){notify('Разблокируйте все выбранные фигуры');return}
+    if(selection.some(object=>object.frame!==currentFrame)||selection.some(object=>object.frame!==selection[0].frame)||selection.some(object=>object.layer!==selection[0].layer)){notify('Для булевой операции выберите фигуры одного кадра и слоя');return}
+    let result;
+    try{result=FloxVectorGeometry.booleanOperation(operation,selection)}
+    catch(error){notify(error.message||'Не удалось выполнить булеву операцию');return}
+    const insertionIndex=Math.min(...selection.map(object=>objects.indexOf(object))),first=selection[0];
+    const style={...first,fill:first.fill&&first.fill!=='transparent'?first.fill:fillColor.value,fillEnabled:true};
+    delete style.id;delete style.points;delete style.rings;
+    snapshot();
+    const ids=new Set(selection.map(object=>object.id));
+    objects=objects.filter(object=>!ids.has(object.id));
+    const created=result.map(geometry=>({...style,...geometry,id:crypto.randomUUID(),rotation:0,layer:first.layer,frame:first.frame}));
+    objects.splice(Math.max(0,insertionIndex),0,...created);
+    selectedIds=new Set(created.map(object=>object.id));selectedId=created[0]?.id||null;
+    finishChange();notify(created.length?(operation==='union'?'Фигуры объединены в векторный контур':operation==='subtract'?'Выбранные фигуры вычтены':'Пересечение сохранено векторным контуром'):'Результат пуст: выбранные фигуры удалены')
+  }
+  document.querySelectorAll('[data-boolean]').forEach(b=>b.onclick=()=>vectorBooleanOperation({union:'union',subtract:'subtract',intersect:'intersect'}[b.dataset.boolean]));
+  $('offsetPolygon').onclick=offsetSelectedPolygon;
+  $('simplifyPolygon').onclick=simplifySelectedPolygon;
+  const projectPluginStorageKey='floxzert-project-plugins';
+  const pluginShapeTypes=['rect','roundrect','ellipse','triangle','polygon','star'];
+  function isPluginFinite(value,limit=1_000_000_000){return typeof value==='number'&&Number.isFinite(value)&&Math.abs(value)<=limit}
+  function validateProjectPlugin(manifest){
+    if(!manifest||typeof manifest!=='object'||Array.isArray(manifest))throw new Error('Манифест плагина должен быть JSON-объектом');
+    if(typeof manifest.id!=='string'||!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(manifest.id)||typeof manifest.name!=='string'||!manifest.name.trim()||manifest.name.length>100||typeof manifest.version!=='string'||!manifest.version.trim()||manifest.api!=='1')throw new Error('Проверьте id, name, version и api: "1" в манифесте');
+    const permissions=manifest.permissions;
+    if(!Array.isArray(permissions)||new Set(permissions).size!==permissions.length||permissions.some(permission=>!['project.read','project.write'].includes(permission)))throw new Error('Плагин может запрашивать только project.read и project.write');
+    if(!Array.isArray(manifest.actions)||manifest.actions.length<1||manifest.actions.length>100)throw new Error('Плагин должен содержать от 1 до 100 действий');
+    for(const [index,action] of manifest.actions.entries()){
+      if(!action||typeof action!=='object'||Array.isArray(action))throw new Error(`Действие ${index+1} должно быть объектом`);
+      const keys=Object.keys(action),hasOnly=allowed=>keys.every(key=>allowed.includes(key));
+      if(action.type==='add_shape'){
+        if(!hasOnly(['type','shape','x','y','width','height','fill','stroke','frame'])||!pluginShapeTypes.includes(action.shape))throw new Error(`Неверное описание фигуры в действии ${index+1}`);
+        for(const [key,fallback] of [['x',100],['y',100],['width',100],['height',100]])if(!isPluginFinite(action[key]??fallback)||(key==='width'||key==='height')&&(action[key]??fallback)<=0)throw new Error(`Проверьте ${key} в действии ${index+1}`);
+        if(action.fill!==undefined&&!/^#[0-9a-f]{6}$/i.test(action.fill)||action.stroke!==undefined&&!/^#[0-9a-f]{6}$/i.test(action.stroke))throw new Error(`Проверьте цвет фигуры в действии ${index+1}`);
+        if(action.frame!==undefined&&(!Number.isInteger(action.frame)||action.frame<1||action.frame>5000))throw new Error(`Неверный кадр в действии ${index+1}`)
+      }else if(action.type==='set_background'){
+        if(!hasOnly(['type','color'])||typeof action.color!=='string'||!/^#[0-9a-f]{6}$/i.test(action.color))throw new Error(`Неверный цвет фона в действии ${index+1}`)
+      }else if(action.type==='update_object'){
+        if(!hasOnly(['type','target','properties'])||typeof action.target!=='string'||!action.target.trim()||!action.properties||typeof action.properties!=='object'||Array.isArray(action.properties))throw new Error(`Неверное обновление объекта в действии ${index+1}`);
+        const allowed=['name','opacity','fill','stroke','width','x','y','rotation','fillEnabled'],properties=Object.keys(action.properties);
+        if(!properties.length||properties.some(key=>!allowed.includes(key)))throw new Error(`Недопустимое свойство в действии ${index+1}`);
+        for(const key of ['opacity','width','x','y','rotation'])if(action.properties[key]!==undefined&&!isPluginFinite(action.properties[key],key==='rotation'?36000:1_000_000_000))throw new Error(`Неверное значение ${key} в действии ${index+1}`);
+        const value=action.properties;
+        if(value.name!==undefined&&(typeof value.name!=='string'||!value.name.trim()||value.name.length>160)||value.opacity!==undefined&&(value.opacity<0||value.opacity>100)||value.width!==undefined&&(value.width<0||value.width>80)||value.fillEnabled!==undefined&&typeof value.fillEnabled!=='boolean'||['fill','stroke'].some(key=>value[key]!==undefined&&(typeof value[key]!=='string'||!/^#[0-9a-f]{6}$/i.test(value[key]))))throw new Error(`Недопустимое значение свойства в действии ${index+1}`)
+      }else if(action.type==='translate_object'){
+        if(!hasOnly(['type','target','dx','dy'])||typeof action.target!=='string'||!action.target.trim()||!isPluginFinite(action.dx)||!isPluginFinite(action.dy))throw new Error(`Неверный перенос объекта в действии ${index+1}`)
+      }else if(action.type==='adjust_image'){
+        if(!hasOnly(['type','target','adjustments'])||typeof action.target!=='string'||!action.target.trim()||!action.adjustments||typeof action.adjustments!=='object'||Array.isArray(action.adjustments))throw new Error(`Неверная коррекция изображения в действии ${index+1}`);
+        const adjustments=window.FloxImageAdjustments.validateAdjustments(action.adjustments);
+        if(!Object.keys(adjustments).length)throw new Error(`Коррекция изображения в действии ${index+1} пуста`)
+      }else if(action.type==='set_audio_volume'){
+        if(!hasOnly(['type','target','frame','volume'])||typeof action.target!=='string'||!action.target.trim()||!Number.isInteger(action.frame)||action.frame<1||action.frame>5000||!isPluginFinite(action.volume,100)||action.volume<0)throw new Error(`Неверный ключ громкости в действии ${index+1}`)
+      }else if(action.type==='set_audio_fades'){
+        if(!hasOnly(['type','target','fadeInFrames','fadeOutFrames'])||typeof action.target!=='string'||!action.target.trim()||!Number.isInteger(action.fadeInFrames)||action.fadeInFrames<0||action.fadeInFrames>5000||!Number.isInteger(action.fadeOutFrames)||action.fadeOutFrames<0||action.fadeOutFrames>5000)throw new Error(`Неверные фейды аудио в действии ${index+1}`)
+      }else throw new Error(`Неизвестный тип действия в строке ${index+1}`)
+    }
+    if(!permissions.includes('project.read')||!permissions.includes('project.write'))throw new Error('Плагину проекта нужны разрешения project.read и project.write');
+    return manifest
+  }
+  function persistProjectPlugins(plugins=installedPlugins){
+    const value=JSON.stringify(plugins);
+    if(value.length>250000)throw new Error('Общий размер плагинов превышает лимит 250 КБ');
+    localStorage.setItem(projectPluginStorageKey,value)
+  }
+  function renderProjectPlugins(){
+    const list=$('projectPluginList');list.replaceChildren();
+    installedPlugins.forEach(manifest=>{
+      const row=document.createElement('div');row.className='plugin-action-row';
+      const label=document.createElement('span');label.textContent=`${manifest.name} · ${manifest.version}`;
+      const run=document.createElement('button');run.type='button';run.textContent='Запустить';run.onclick=()=>runProjectPlugin(manifest);
+      const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.title='Удалить плагин';remove.onclick=()=>{
+        const nextPlugins=installedPlugins.filter(item=>item.id!==manifest.id);
+        try{persistProjectPlugins(nextPlugins);installedPlugins=nextPlugins;renderProjectPlugins();notify(`Плагин ${manifest.name} удалён`)}catch(error){console.error('Project plugin removal failed',error);notify(error.message)}
+      };
+      row.append(label,run,remove);list.appendChild(row)
+    })
+  }
+  function loadProjectPlugins(){
+    try{
+      const parsed=JSON.parse(localStorage.getItem(projectPluginStorageKey)||'[]');
+      if(!Array.isArray(parsed)||parsed.length>20)throw new Error('Список плагинов повреждён или превышает лимит');
+      installedPlugins=parsed.map(validateProjectPlugin);
+      renderProjectPlugins()
+    }catch(error){installedPlugins=[];renderProjectPlugins();console.error('Project plugin registry could not be loaded',error);notify('Не удалось загрузить список плагинов проекта')}
+  }
+  $('importProjectPlugin').onclick=()=>$('projectPluginFile').click();
+  $('projectPluginFile').onchange=event=>{
+    const file=event.target.files?.[0];event.target.value='';
+    if(!file)return;
+    if(file.size>100000){notify('Манифест плагина не должен превышать 100 КБ');return}
+    const reader=new FileReader();
+    reader.onerror=()=>{console.error('Project plugin manifest read failed',reader.error);notify('Не удалось прочитать манифест плагина')};
+    reader.onload=()=>{
+      try{
+        const manifest=validateProjectPlugin(JSON.parse(reader.result));
+        if(installedPlugins.some(item=>item.id===manifest.id))throw new Error('Плагин с таким id уже установлен');
+        if(installedPlugins.length>=20)throw new Error('Можно установить не более 20 плагинов');
+        const nextPlugins=[...installedPlugins,manifest];persistProjectPlugins(nextPlugins);installedPlugins=nextPlugins;renderProjectPlugins();notify(`Плагин ${manifest.name} установлен`)
+      }catch(error){console.error('Project plugin installation failed',error);notify(error.message||'Не удалось установить плагин')}
+    };
+    reader.readAsText(file)
+  };
+  function findProjectPluginTarget(items,target){
+    const matches=[];
+    const visit=list=>list.forEach(item=>{if(item.id===target||item.name===target)matches.push(item);if(Array.isArray(item.children))visit(item.children)});
+    visit(items);
+    if(matches.length!==1)throw new Error(matches.length?'Имя объекта неоднозначно; укажите id':'Объект плагина не найден');
+    return matches[0]
+  }
+  function runProjectPlugin(manifest){
+    try{
+      validateProjectPlugin(manifest);
+      const nextObjects=JSON.parse(JSON.stringify(objects)),nextSettings={...settings},createdIds=[],updatedIds=[];
+      let nextBackground=settings.background_color||'#fbfaf7';
+      for(const action of manifest.actions){
+        if(action.type==='set_background'){
+          nextBackground=action.color;nextSettings.background_color=action.color
+        }else if(action.type==='add_shape'){
+          const targetLayer=layers.find(layer=>layer.id===activeLayer&&!layer.locked)||layers.find(layer=>!layer.locked&&layer.visible!==false);
+          if(!targetLayer)throw new Error('Нет доступного разблокированного слоя');
+          const frame=action.frame??currentFrame;
+          if(frame>frameCount)throw new Error('Кадр плагина выходит за длительность проекта');
+          const x=action.x??100,y=action.y??100,width=action.width??100,height=action.height??100,id=crypto.randomUUID();
+          nextObjects.push({id,type:action.shape,x,y,x2:x+width,y2:y+height,fill:action.fill||'#f0a36b',stroke:action.stroke||'#24242a',width:2,fillEnabled:true,strokeEnabled:true,opacity:100,layer:targetLayer.id,frame});
+          createdIds.push(id)
+        }else{
+          const target=findProjectPluginTarget(nextObjects,action.target);
+          if(action.type==='adjust_image'){
+            if(target.type!=='image')throw new Error('Плагин может корректировать только растровое изображение');
+            target.imageAdjustments={...(target.imageAdjustments||{}),...window.FloxImageAdjustments.validateAdjustments(action.adjustments)}
+          }else if(action.type==='set_audio_volume'){
+            if(!isTimelineMedia(target))throw new Error('Плагин может менять громкость только у аудио- или видеоклипа');
+            target.audioVolumeKeyframes=FloxMediaAudio.setVolumeKeyframe(target,action.frame,action.volume)
+          }else if(action.type==='set_audio_fades'){
+            if(!isTimelineMedia(target))throw new Error('Плагин может менять фейды только у аудио- или видеоклипа');
+            const duration=Number(target.durationFrames)||1;
+            if(action.fadeInFrames>duration||action.fadeOutFrames>duration)throw new Error('Длительность фейда превышает длину клипа');
+            target.audioFadeInFrames=action.fadeInFrames;target.audioFadeOutFrames=action.fadeOutFrames
+          }else if(action.type==='translate_object'){
+            if(!Number.isFinite(target.x)||!Number.isFinite(target.y))throw new Error('Объект не поддерживает перенос');
+            translateObjectGeometry(target,action.dx,action.dy)
+          }else{
+            const properties={...action.properties};
+            const dx=properties.x===undefined?0:properties.x-target.x,dy=properties.y===undefined?0:properties.y-target.y;
+            delete properties.x;delete properties.y;
+            if(dx||dy)translateObjectGeometry(target,dx,dy);
+            Object.assign(target,properties)
+          }
+          if(nextObjects.includes(target))updatedIds.push(target.id)
+        }
+      }
+      if(createdIds.length&&nextObjects.length>100000)throw new Error('Достигнут лимит объектов проекта');
+      snapshot();objects=nextObjects;settings=nextSettings;settings.background_color=nextBackground;$('backgroundColor').value=nextBackground;
+      if(createdIds.length||updatedIds.length){selectedIds=new Set([...createdIds,...updatedIds]);selectedId=createdIds[0]||updatedIds[0]||null}
+      finishChange();notify(`Плагин ${manifest.name}: выполнено действий — ${manifest.actions.length}`)
+    }catch(error){console.error(`Project plugin ${manifest.id} failed`,error);notify(error.message||'Плагин не выполнен')}
+  }
   $('addLayer').onclick=$('layerAddPanel').onclick=()=>{const l={id:'layer-'+Date.now(),name:`Слой ${layers.length+1}`,visible:true,locked:false,opacity:100};const backgroundIndex=layers.findIndex(layer=>layer.id==='layer-3'||/фон/i.test(layer.name));snapshot();layers.splice(backgroundIndex<0?layers.length:backgroundIndex,0,l);activeLayer=l.id;renderLayers();renderTimeline();render();save()};
   $('createMotionTween').onclick=()=>{
     const selection=currentSelection();
@@ -2415,14 +4012,19 @@
   $('playButton').onclick=()=>{
     playing=!playing;
     $('playButton').textContent=playing?'Ⅱ':'▶';
-    if(playing){if(settings.loop_enabled&&(currentFrame<settings.loop_start||currentFrame>settings.loop_end))currentFrame=settings.loop_start;playTick()}
+    if(playing){
+      if(settings.loop_enabled&&(currentFrame<settings.loop_start||currentFrame>settings.loop_end))currentFrame=settings.loop_start;
+      $('audioPreview').pause();$('videoPreview').pause();
+      timelineMediaPlayers.forEach(player=>{player.floxPlayRejected=false});
+      syncTimelineMedia(currentFrame,true);playTick()
+    }else syncTimelineMedia(currentFrame,false)
   };
   function playTick(){
     if(!playing)return;
     const end=settings.loop_enabled?settings.loop_end:frameCount;
     if(currentFrame>=end){
       if(settings.loop_enabled)currentFrame=settings.loop_start;
-      else{playing=false;$('playButton').textContent='▶';return}
+      else{playing=false;$('playButton').textContent='▶';syncTimelineMedia(currentFrame,false);return}
     }else currentFrame++;
     updateTimeline();render();
     setTimeout(playTick,1000/(Number(settings.timeline_fps||12)*Number(settings.playback_speed||1)));
@@ -2467,6 +4069,9 @@
   $('gridDiagonals').onchange=e=>{settings.grid_diagonals_enabled=e.target.checked;render();save();notify(settings.grid_diagonals_enabled?'Диагонали клеток включены':'Диагонали клеток выключены')};
   $('gridSize').onchange=e=>{settings.grid_size=Number(e.target.value);render();save()};
   $('previewQuality').onchange=e=>{settings.preview_quality=e.target.value;applyPreviewQuality();render();save()};
+  $('magicTolerance').oninput=e=>{settings.magic_tolerance=Math.max(0,Math.min(255,Number(e.target.value)||0));$('magicToleranceValue').textContent=String(settings.magic_tolerance);save()};
+  $('quickSelectSize').oninput=e=>{settings.quick_selection_size=Math.max(10,Math.min(200,Number(e.target.value)||48));$('quickSelectSizeValue').textContent=`${settings.quick_selection_size} px`;scheduleRender();save()};
+  $('smartSplitSize').oninput=e=>{settings.smart_split_size=Math.max(4,Math.min(100,Number(e.target.value)||24));$('smartSplitSizeValue').textContent=`${settings.smart_split_size} px`;scheduleRender();save()};
   $('frameQuality').onchange=e=>{settings.frame_quality_scale=Number(e.target.value);syncFrameQualityLabel();save()};
   function syncFrameQualityLabel(){
     const scale=[1,2,3,4].includes(Number(settings.frame_quality_scale))?Number(settings.frame_quality_scale):1;
@@ -2483,6 +4088,200 @@
     const a=document.createElement('a');a.download='floxzert-scene.png';a.href=output.toDataURL('image/png');a.click()
   }
   $('exportTop').onclick=exportPNG;
+  function openPngSequenceExport(){
+    showManager('Пакетный экспорт кадров PNG');
+    const body=$('managerBody'),form=document.createElement('form'),range=document.createElement('div'),status=document.createElement('p');
+    form.className='manager-form sequence-export-form';range.className='sequence-export-range';status.className='manager-confirm';status.setAttribute('aria-live','polite');
+    const addField=(labelText,name,value,max)=>{
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent=labelText;input.type='number';input.name=name;input.min='1';input.max=String(max);input.value=String(value);input.required=true;
+      label.appendChild(input);range.appendChild(label);return input
+    };
+    const start=addField('От кадра', 'start',1,frameCount),end=addField('До кадра','end',frameCount,frameCount);
+    const scaleLabel=document.createElement('label'),scaleSelect=document.createElement('select');
+    scaleLabel.textContent='Масштаб';scaleSelect.name='scale';
+    [1,2,3,4].forEach(value=>{const option=document.createElement('option');option.value=String(value);option.textContent=`${value}×`;if(value===(Number(settings.frame_quality_scale)||1))option.selected=true;scaleSelect.appendChild(option)});
+    scaleLabel.appendChild(scaleSelect);range.appendChild(scaleLabel);
+    const submit=document.createElement('button');submit.type='submit';submit.textContent='Скачать ZIP';form.append(range,submit);
+    form.onsubmit=async event=>{
+      event.preventDefault();status.textContent='';
+      const first=Number(start.value),last=Number(end.value),scale=Number(scaleSelect.value);
+      if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last<first||last>frameCount||![1,2,3,4].includes(scale)){
+        showManagerError(`Укажите диапазон от 1 до ${frameCount} и масштаб от 1× до 4×`);return
+      }
+      const count=last-first+1,outputWidth=canvas.width*scale,outputHeight=canvas.height*scale,estimatedBytes=outputWidth*outputHeight*4*count;
+      if(outputWidth>32767||outputHeight>32767){
+        showManagerError('Размер кадра превышает предел canvas-браузера. Уменьшите масштаб экспорта.');return
+      }
+      if(estimatedBytes>128*1024*1024){
+        showManagerError(`Диапазон требует примерно ${Math.ceil(estimatedBytes/1024/1024)} МиБ памяти; ограничение — 128 МиБ. Уменьшите диапазон или масштаб.`);return
+      }
+      submit.disabled=true;
+      try{
+        const entries=[],digits=Math.max(4,String(frameCount).length);
+        for(let frame=first;frame<=last;frame++){
+          status.textContent=`Рендер кадра ${frame-first+1} из ${count}…`;
+          const output=document.createElement('canvas');output.width=canvas.width*scale;output.height=canvas.height*scale;
+          const context=output.getContext('2d');
+          if(!context)throw new Error('Не удалось создать контекст рендеринга');
+          context.fillStyle=settings.background_color||'#fbfaf7';context.fillRect(0,0,output.width,output.height);
+          context.scale(scale,scale);
+          renderFrameObjects(context,currentObjects(frame),null,false,'normal',1,'',frame);
+          const blob=await new Promise((resolve,reject)=>output.toBlob(result=>result?resolve(result):reject(new Error(`Не удалось закодировать PNG для кадра ${frame}`)),'image/png'));
+          entries.push({name:`frame-${String(frame).padStart(digits,'0')}.png`,data:new Uint8Array(await blob.arrayBuffer())});
+          output.width=1;output.height=1;
+          await new Promise(resolve=>setTimeout(resolve,0))
+        }
+        status.textContent='Создание ZIP-архива…';
+        const archive=FloxZipArchive.createStoredZip(entries),url=URL.createObjectURL(new Blob([archive],{type:'application/zip'}));
+        const link=document.createElement('a');link.href=url;link.download=`floxzert-frames-${String(first).padStart(digits,'0')}-${String(last).padStart(digits,'0')}.zip`;
+        document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+        $('managerModal').classList.add('hidden');notify(`Экспортировано кадров: ${count}`)
+      }catch(error){
+        showManagerError(error.message);console.error('PNG sequence export failed',error);submit.disabled=false;status.textContent='Экспорт не завершён.'
+      }
+    };
+    body.append(form,status);
+    const note=document.createElement('small');note.className='sequence-export-note';note.textContent='Кадры рендерятся без onion skin и сетки. Расчётный объём ограничен 128 МиБ.';form.appendChild(note)
+  }
+  $('exportPngSequence').onclick=openPngSequenceExport;
+  async function exportAudioMix(){
+    const button=$('exportAudioMix'),clips=objects.filter(object=>object.type==='audio');
+    if(!clips.length){notify('В проекте нет аудиоклипов для сведения');return}
+    if(clips.length>MAX_AUDIO_EXPORT_CLIPS){notify(`Экспорт поддерживает не более ${MAX_AUDIO_EXPORT_CLIPS} аудиоклипов за раз`);return}
+    const fps=Math.max(1,Math.min(240,Number(settings.timeline_fps)||12));
+    const lastFrame=Math.max(frameCount,...clips.map(clip=>clip.frame+Math.max(1,Number(clip.durationFrames)||1)-1));
+    const durationSeconds=lastFrame/fps;
+    if(durationSeconds>MAX_AUDIO_EXPORT_SECONDS){notify(`Экспорт WAV ограничен ${MAX_AUDIO_EXPORT_SECONDS} секундами`);return}
+    const AudioContextType=window.AudioContext||window.webkitAudioContext;
+    const OfflineAudioContextType=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+    if(!AudioContextType||!OfflineAudioContextType){notify('Этот браузер не поддерживает сведение аудио в WAV');return}
+    button.disabled=true;
+    let decoder;
+    try{
+      decoder=new AudioContextType();
+      const buffers=new Map();
+      let sourceBytes=0,decodedBytes=0;
+      for(let index=0;index<clips.length;index++){
+        const clip=clips[index];
+        if(typeof clip.src!=='string'||!clip.src.startsWith('data:audio/'))throw new Error(`Клип «${clip.name||clip.id}» не содержит встроенный аудиофайл`);
+        if(!buffers.has(clip.src)){
+          if(clip.src.length>MAX_AUDIO_EXPORT_SOURCE_BYTES*4/3+2048)throw new Error('Исходные аудиофайлы превышают лимит 64 МиБ');
+          const response=await fetch(clip.src);
+          if(!response.ok)throw new Error(`Не удалось прочитать аудиоклип «${clip.name||clip.id}»`);
+          const encoded=await response.arrayBuffer();
+          sourceBytes+=encoded.byteLength;
+          if(sourceBytes>MAX_AUDIO_EXPORT_SOURCE_BYTES)throw new Error('Исходные аудиофайлы превышают лимит 64 МиБ');
+          const decoded=await decoder.decodeAudioData(encoded);
+          decodedBytes+=decoded.length*decoded.numberOfChannels*Float32Array.BYTES_PER_ELEMENT;
+          if(decodedBytes>MAX_AUDIO_EXPORT_DECODED_BYTES)throw new Error('Декодированное аудио превышает лимит памяти 64 МиБ');
+          buffers.set(clip.src,decoded)
+        }
+        notify(`Подготовка аудио ${index+1}/${clips.length}…`)
+      }
+      if(decoder.state!=='closed')await decoder.close();
+      const sampleCount=Math.ceil(durationSeconds*AUDIO_EXPORT_SAMPLE_RATE);
+      const output=new OfflineAudioContextType(2,sampleCount,AUDIO_EXPORT_SAMPLE_RATE);
+      let automationPoints=0;
+      for(const clip of clips){
+        const audio=buffers.get(clip.src),startTime=(clip.frame-1)/fps;
+        const clipDuration=Math.min((Number(clip.durationFrames)||1)/fps,audio.duration,durationSeconds-startTime);
+        if(clipDuration<=0)continue;
+        const pointCount=Math.min(Number(clip.durationFrames)||1,Math.ceil(clipDuration*fps));
+        automationPoints+=pointCount;
+        if(automationPoints>MAX_AUDIO_EXPORT_AUTOMATION_POINTS)throw new Error('Слишком много точек автоматизации громкости для одного экспорта');
+        const source=output.createBufferSource(),gain=output.createGain();
+        source.buffer=audio;source.connect(gain);gain.connect(output.destination);
+        gain.gain.setValueAtTime(FloxMediaAudio.effectiveVolumeAtFrame(clip,clip.frame)/100,startTime);
+        for(let offset=1;offset<pointCount;offset++){
+          const time=startTime+offset/fps;
+          if(time>=startTime+clipDuration)break;
+          gain.gain.linearRampToValueAtTime(FloxMediaAudio.effectiveVolumeAtFrame(clip,clip.frame+offset)/100,time)
+        }
+        source.start(startTime,0,clipDuration)
+      }
+      notify('Сведение аудиодорожек…');
+      const rendered=await output.startRendering();
+      const wav=FloxMediaAudio.encodeWav(rendered),url=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+      const projectFileName=$('projectSwitcher').childNodes[0].textContent.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').slice(0,100)||'floxzert';
+      const link=document.createElement('a');link.href=url;link.download=`${projectFileName}-audio-mix.wav`;
+      document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      notify(`WAV экспортирован: ${clips.length} клипов, ${durationSeconds.toFixed(2).replace('.',',')} с`)
+    }catch(error){
+      console.error('Audio mix export failed',error);
+      notify(`Не удалось экспортировать WAV: ${error.message}`)
+    }finally{
+      if(decoder&&decoder.state!=='closed'){
+        try{await decoder.close()}catch(error){console.warn('Could not close the temporary audio decoder',error)}
+      }
+      button.disabled=false
+    }
+  }
+  $('exportAudioMix').onclick=exportAudioMix;
+  async function exportAnimationWebM(){
+    const button=$('exportAnimationWebM'),fps=Math.max(1,Math.min(60,Number(settings.timeline_fps)||12));
+    const durationSeconds=frameCount/fps;
+    if(durationSeconds>MAX_VIDEO_EXPORT_SECONDS){notify(`Экспорт WebM ограничен ${MAX_VIDEO_EXPORT_SECONDS} секундами`);return}
+    if(canvas.width*canvas.height>MAX_VIDEO_EXPORT_PIXELS){notify('Для WebM уменьшите холст до 16 мегапикселей или меньше');return}
+    if(!window.MediaRecorder||typeof document.createElement('canvas').captureStream!=='function'){
+      notify('Этот браузер не поддерживает запись анимации в WebM');return
+    }
+    if(typeof MediaRecorder.isTypeSupported!=='function'){
+      notify('Браузер не сообщает о поддерживаемых кодеках WebM');return
+    }
+    const mimeType=['video/webm;codecs=vp8','video/webm;codecs=vp9','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
+    if(!mimeType){notify('В браузере нет поддерживаемого кодека WebM');return}
+    button.disabled=true;
+    const originalLabel=button.textContent,output=document.createElement('canvas');
+    let stream=null,recorder=null;
+    try{
+      output.width=canvas.width;output.height=canvas.height;
+      const context=output.getContext('2d');
+      if(!context)throw new Error('Не удалось создать холст видеорендеринга');
+      const frameInterval=1000/fps,chunks=[];
+      stream=output.captureStream(fps);
+      recorder=new MediaRecorder(stream,{mimeType});
+      const stopped=new Promise((resolve,reject)=>{
+        recorder.ondataavailable=event=>{if(event.data&&event.data.size)chunks.push(event.data)};
+        recorder.onstop=resolve;
+        recorder.onerror=event=>reject(event.error||new Error('Ошибка записи WebM'));
+      });
+      stopped.catch(()=>{});
+      recorder.start(250);
+      for(let frame=1;frame<=frameCount;frame++){
+        const started=performance.now();
+        context.fillStyle=settings.background_color||'#fbfaf7';
+        context.fillRect(0,0,output.width,output.height);
+        const visibleObjects=currentObjects(frame).filter(object=>object.type!=='audio'&&object.type!=='video');
+        renderFrameObjects(context,visibleObjects,null,false,'normal',1,'',frame);
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        button.textContent=`WebM ${Math.round(frame/frameCount*100)}%`;
+        const remaining=frameInterval-(performance.now()-started);
+        if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining))
+      }
+      recorder.stop();
+      await stopped;
+      if(!chunks.length)throw new Error('Видеокодер не вернул данные');
+      const blob=new Blob(chunks,{type:mimeType});
+      if(!blob.size)throw new Error('Создан пустой WebM-файл');
+      const url=URL.createObjectURL(blob);
+      const projectFileName=$('projectSwitcher').childNodes[0].textContent.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').slice(0,100)||'floxzert';
+      const link=document.createElement('a');link.href=url;link.download=`${projectFileName}-animation.webm`;
+      document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      notify(`WebM экспортирован: ${frameCount} кадров, ${fps} FPS. Медиа-клипы и звук экспортируйте отдельно.`)
+    }catch(error){
+      if(recorder&&recorder.state!=='inactive'){
+        try{recorder.stop()}catch(stopError){console.warn('Could not stop the failed WebM recording',stopError)}
+      }
+      console.error('WebM animation export failed',error);
+      notify(`Не удалось экспортировать WebM: ${error.message}`)
+    }finally{
+      if(stream)stream.getTracks().forEach(track=>track.stop());
+      output.width=1;output.height=1;
+      button.textContent=originalLabel;button.disabled=false
+    }
+  }
+  $('exportAnimationWebM').onclick=exportAnimationWebM;
   $('downloadProject').onclick=async()=>{
     if(!window.floxDesktop?.saveProject){notify('Сохранение .flosk доступно только в установленном приложении для ПК');return}
     const data=projectData(),content=JSON.stringify({format:'FLOSK',format_version:1,project:data},null,2)+'\n';
@@ -2512,13 +4311,43 @@
     if(!project||typeof project.content!=='string'){notify('Приложение получило пустой файл проекта');return}
     void importProjectContent(project.content)
   });
+  function fitsLocalMediaProject(item){
+    try{
+      const serialized=JSON.stringify({...projectData(),objects:[...objects,item]});
+      let characters='floxzert-project'.length+serialized.length;
+      for(let index=0;index<localStorage.length;index++){
+        const key=localStorage.key(index);
+        if(key&&key!=='floxzert-project')characters+=key.length+(localStorage.getItem(key)||'').length
+      }
+      return characters*2<=4*1024*1024
+    }catch(error){
+      console.warn('Could not estimate local media storage usage',error);return false
+    }
+  }
   $('imageImport').onchange=e=>{
     const file=e.target.files[0];if(!file)return;
-    const reader=new FileReader(),isProject=/\.(flosk|flox|json)$/i.test(file.name)||file.type==='application/json';
+    const reader=new FileReader(),mediaType=file.type.toLowerCase(),isProject=/\.(flosk|flox|json)$/i.test(file.name)||mediaType==='application/json';
     reader.onerror=()=>notify('Не удалось прочитать файл');
     if(isProject){
       reader.onload=()=>void importProjectContent(reader.result);
       reader.readAsText(file);e.target.value='';return;
+    }
+    if(mediaType.startsWith('audio/')||mediaType.startsWith('video/')){
+      const isAudio=mediaType.startsWith('audio/');
+      const supportedType=isAudio
+        ?/^audio\/(?:mpeg|ogg|wav|x-wav|webm|mp4|aac|flac|x-m4a)$/.test(mediaType)
+        :/^video\/(?:mp4|webm|ogg|quicktime|mpeg|x-matroska)$/.test(mediaType);
+      if(!supportedType){notify(`Формат ${file.type||'неизвестен'} не поддерживается для предпросмотра`);e.target.value='';return}
+      if(file.size>35*1024*1024){notify('Размер аудио- или видеофайла не должен превышать 35 МиБ');e.target.value='';return}
+      reader.onload=()=>{
+        if(typeof reader.result!=='string'||reader.result.length>50000000){notify('Медиафайл слишком велик для сохранения в проекте');return}
+        const w=isAudio?360:480,h=isAudio?72:270;
+        const item={id:crypto.randomUUID(),type:isAudio?'audio':'video',src:reader.result,name:file.name,x:(canvas.width-w)/2,y:(canvas.height-h)/2,x2:(canvas.width+w)/2,y2:(canvas.height+h)/2,opacity:100,layer:activeLayer,frame:currentFrame,durationFrames:1,audioVolume:100};
+        if(!apiReady&&!fitsLocalMediaProject(item)){notify('Локальное хранилище браузера не вместит проект с этим медиафайлом; подключите сервер или используйте файл меньшего размера');return}
+        snapshot();
+        objects.push(item);selectedIds=new Set([item.id]);selectedId=item.id;finishChange();ensureTimelineMediaPlayer(item);notify(isAudio?'Аудиодорожка импортирована':'Видео импортировано')
+      };
+      reader.readAsDataURL(file);e.target.value='';return
     }
     reader.onload=()=>{const image=new Image();image.onerror=()=>notify('Не удалось открыть изображение');image.onload=()=>{snapshot();const scale=Math.min(1,canvas.width/image.width,canvas.height/image.height);const w=image.width*scale,h=image.height*scale;const src=reader.result;imageCache.set(src,image);const item={id:crypto.randomUUID(),type:'image',src,x:(canvas.width-w)/2,y:(canvas.height-h)/2,x2:(canvas.width+w)/2,y2:(canvas.height+h)/2,opacity:100,layer:activeLayer,frame:currentFrame};objects.push(item);selectedIds=new Set([item.id]);selectedId=item.id;finishChange()};image.src=reader.result};reader.readAsDataURL(file);e.target.value='';
   };
@@ -2598,7 +4427,110 @@
     if(tab==='projects')renderSocialProjects();
     if(tab==='friends')renderFriends();
     if(tab==='toolbox')renderSharedToolbox();
+    if(tab==='forum')renderForumTopics();
   }
+  function forumDate(value){
+    const date=new Date(value);
+    return Number.isNaN(date.getTime())?'':date.toLocaleString()
+  }
+  async function forumRequest(path,init){
+    if(!cloudApiBase)throw new Error('Форум доступен только в облачной версии после входа в аккаунт');
+    const response=await fetch(path,init),result=await response.json();
+    if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+    return result
+  }
+  async function renderForumTopics(){
+    const list=$('forumTopicList'),status=$('forumStatus');
+    if(!settings.features[COMMUNITY_FORUM_FEATURE_ID]){
+      status.textContent='Форум выключен. Включите «Форум сообщества» в Настройки → Дополнительные функции.';
+      $('newForumTopic').disabled=true;list.replaceChildren();return
+    }
+    if(!cloudApiBase){
+      status.textContent='Форум доступен во встроенной облачной версии после входа в аккаунт.';
+      $('newForumTopic').disabled=true;list.replaceChildren();return
+    }
+    if(!localStorage.getItem('floxzert-cloud-token')){
+      status.textContent='Войдите в аккаунт, чтобы читать и публиковать темы.';
+      $('newForumTopic').disabled=true;list.replaceChildren();void ensureMultiplayerIdentity();return
+    }
+    $('newForumTopic').disabled=false;
+    status.textContent='Загружаем темы…';
+    try{
+      await ensureMultiplayerIdentity();
+      const result=await forumRequest('/api/multiplayer/forum/topics');
+      list.replaceChildren();
+      status.textContent=`Темы сообщества · ${result.topics.length}`;
+      if(!result.topics.length){list.textContent='Тем пока нет. Создайте первую тему.';return}
+      result.topics.forEach(topic=>{
+        const card=document.createElement('article');card.className='forum-topic';card.tabIndex=0;
+        const title=document.createElement('h4');title.textContent=topic.title;
+        const meta=document.createElement('small');meta.textContent=`${topic.author} · ${forumDate(topic.updated_at)} · ${topic.reply_count} ответов`;
+        const excerpt=document.createElement('p');excerpt.textContent=topic.body.length>240?`${topic.body.slice(0,240)}…`:topic.body;
+        card.append(title,meta,excerpt);
+        const open=()=>void openForumTopic(topic.id,topic.title);
+        card.addEventListener('click',open);
+        card.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();open()}});
+        list.appendChild(card);
+      });
+    }catch(error){status.textContent=`Не удалось загрузить форум: ${error.message}`;list.replaceChildren()}
+  }
+  async function openForumTopic(topicId,title){
+    currentForumTopicId=topicId;
+    $('forumThreadTitle').textContent=title;
+    $('forumTopicList').classList.add('hidden');
+    $('forumThread').classList.remove('hidden');
+    await renderForumReplies()
+  }
+  async function renderForumReplies(){
+    if(!currentForumTopicId)return;
+    const list=$('forumReplyList');list.textContent='Загружаем сообщения…';
+    try{
+      const result=await forumRequest(`/api/multiplayer/forum/topics/${encodeURIComponent(currentForumTopicId)}/replies`);
+      list.replaceChildren();
+      result.replies.forEach(reply=>{
+        const card=document.createElement('article');card.className='forum-post';
+        const author=document.createElement('strong');author.textContent=reply.author;
+        const date=document.createElement('time');date.textContent=forumDate(reply.created_at);
+        const body=document.createElement('p');body.textContent=reply.body;
+        card.append(author,date,body);list.appendChild(card);
+      });
+      if(!result.replies.length)list.textContent='В этой теме пока нет сообщений.';
+    }catch(error){list.textContent=`Не удалось загрузить ответы: ${error.message}`}
+  }
+  $('newForumTopic').onclick=()=>{
+    $('forumTopicForm').classList.remove('hidden');$('forumTopicTitle').focus()
+  };
+  $('cancelForumTopic').onclick=()=>{$('forumTopicForm').reset();$('forumTopicForm').classList.add('hidden')};
+  $('forumTopicForm').onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget,submit=form.querySelector('[type="submit"]');submit.disabled=true;
+    try{
+      const result=await forumRequest('/api/multiplayer/forum/topics',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({title:$('forumTopicTitle').value,body:$('forumTopicBody').value})
+      });
+      form.reset();form.classList.add('hidden');
+      await renderForumTopics();await openForumTopic(result.topic.id,result.topic.title);
+    }catch(error){$('forumStatus').textContent=`Не удалось опубликовать тему: ${error.message}`}
+    finally{submit.disabled=false}
+  };
+  $('forumBackToTopics').onclick=()=>{
+    currentForumTopicId='';$('forumThread').classList.add('hidden');$('forumTopicList').classList.remove('hidden');renderForumTopics()
+  };
+  $('forumReplyForm').onsubmit=async event=>{
+    event.preventDefault();
+    if(!currentForumTopicId)return;
+    const form=event.currentTarget,submit=form.querySelector('[type="submit"]');submit.disabled=true;
+    try{
+      await forumRequest('/api/multiplayer/forum/replies',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({topic_id:currentForumTopicId,body:$('forumReplyBody').value})
+      });
+      form.reset();await renderForumReplies();await renderForumTopics();
+      $('forumTopicList').classList.add('hidden');$('forumThread').classList.remove('hidden');
+    }catch(error){$('forumStatus').textContent=`Не удалось отправить ответ: ${error.message}`}
+    finally{submit.disabled=false}
+  };
   function socialCard(title,detail,actionLabel,onAction){
     const card=document.createElement('article');card.className='social-card';
     const copy=document.createElement('div');copy.className='social-card-copy';
@@ -2840,14 +4772,16 @@
         const x=Math.max(0,Math.min(canvas.width-1,Number(action.x))),y=Math.max(0,Math.min(canvas.height-1,Number(action.y)));
         const width=Math.max(1,Math.min(canvas.width-x,Number(action.width))),height=Math.max(1,Math.min(canvas.height-y,Number(action.height)));
         const object={id:crypto.randomUUID(),type:action.shape,x,y,x2:x+width,y2:y+height,fill:action.fill||'#f0a36b',
-          stroke:action.stroke||'#24242a',fillEnabled:action.shape!=='line',strokeEnabled:true,width:Math.max(0,Math.min(100,Number(action.strokeWidth)||0)),
+          stroke:action.stroke||'#24242a',fillEnabled:action.shape!=='line',fillOpacity:Math.max(0,Math.min(100,Number(action.fillOpacity??settings.fill_opacity??100))),strokeEnabled:true,strokeOpacity:Math.max(0,Math.min(100,Number(action.strokeOpacity??settings.stroke_opacity??100))),width:Math.max(0,Math.min(100,Number(action.strokeWidth)||0)),
           opacity:Math.max(0,Math.min(100,Number(action.opacity)||100)),layer:activeLayer,frame:currentFrame};
         objects.push(object);selectedIds=new Set([object.id]);selectedId=object.id;
       }else if(action.type==='update_selected'){
         selected.forEach(object=>{
           if(/^#[0-9a-f]{6}$/i.test(action.fill||'')){object.fill=action.fill;object.fillEnabled=true}
           if(/^#[0-9a-f]{6}$/i.test(action.stroke||'')){object.stroke=action.stroke;object.strokeEnabled=true}
+          if(Number.isFinite(action.fillOpacity))object.fillOpacity=Math.max(0,Math.min(100,action.fillOpacity));
           if(Number.isFinite(action.opacity))object.opacity=Math.max(0,Math.min(100,action.opacity));
+          if(Number.isFinite(action.strokeOpacity))object.strokeOpacity=Math.max(0,Math.min(100,action.strokeOpacity));
           const dx=Math.max(-canvas.width,Math.min(canvas.width,Number(action.dx)||0)),dy=Math.max(-canvas.height,Math.min(canvas.height,Number(action.dy)||0));
           if(object.type==='stroke')object.points.forEach(point=>{point.x+=dx;point.y+=dy});
           else{object.x+=dx;object.y+=dy;if(object.x2!==undefined){object.x2+=dx;object.y2+=dy}}
@@ -2906,9 +4840,11 @@
     if(control){
       control.checked=enabled;
       const status=control.closest('.feature-card')?.querySelector('small');
-      if(status)status.textContent=enabled?'Флаг включён · модуль может быть недоступен':'Флаг выключен';
+      if(status)status.textContent=featureFlagStatus(target.id,enabled);
     }
+    if(target.id===TEAM_SSO_FEATURE_ID)setAccountMode(accountMode);
     save();
+    if(target.id===TEAM_SSO_FEATURE_ID)return `Флаг «${target.name}» ${enabled?'включён':'выключен'}. Кнопка корпоративного входа ${enabled?'доступна после настройки OIDC организацией':'скрыта'}.`;
     return `Флаг «${target.name}» ${enabled?'включён':'выключен'} и сохранён. Сам флаг не реализует модуль, если его ещё нет в приложении.`;
   }
   function localFloxZertReply(prompt,actionResult=''){
@@ -3188,6 +5124,30 @@
     save();renderSelectionChannels();notify(`Выделение «${name}» удалено`)
   }
   document.querySelectorAll('[data-selection-mode]').forEach(button=>button.onclick=()=>setSelectionMode(button.dataset.selectionMode));
+  $('applyObjectName').onclick=()=>{
+    const name=$('objectName').value.trim();
+    if(!name){notify('Введите имя объекта');$('objectName').focus();return}
+    const selection=editableSelection(selectionContents(currentSelection()));
+    if(!selection.length){notify('Сначала выделите доступный объект');return}
+    snapshot();selection.forEach(object=>object.name=name);finishChange();notify(`Имя применено к ${selection.length} объект(у)`)
+  };
+  $('applyObjectTags').onclick=()=>{
+    const tags=[...new Set($('objectTags').value.split(',').map(tag=>tag.trim()).filter(Boolean))].slice(0,32);
+    const selection=editableSelection(selectionContents(currentSelection()));
+    if(!selection.length){notify('Сначала выделите доступный объект');return}
+    snapshot();selection.forEach(object=>object.tags=[...tags]);finishChange();notify(`Теги применены к ${selection.length} объект(у)`)
+  };
+  $('selectBySearch').onclick=()=>{
+    const query=$('selectionSearch').value.trim().toLowerCase();
+    if(!query){notify('Введите имя или тег для поиска');$('selectionSearch').focus();return}
+    const matches=currentObjects().filter(isSelectableObject).filter(object=>{
+      const name=String(object.name||'').toLowerCase();
+      const tags=(Array.isArray(object.tags)?object.tags:[]).join(' ').toLowerCase();
+      return name.includes(query)||tags.includes(query)
+    }).map(object=>object.id);
+    setSelectionOperation(matches,'replace');materializeGeneratedSelection();render();
+    notify(matches.length?`Выделено по поиску: ${matches.length}`:'Объекты по запросу не найдены')
+  };
   $('saveSelection').onclick=saveSelectionChannel;
   $('loadSelection').onclick=loadSelectionChannel;
   $('deleteSelectionChannel').onclick=deleteSelectionChannel;
@@ -3251,8 +5211,16 @@
     finishChange();notify(`На холст добавлено объектов: ${copies.length}`);
   }
   $('saveAsset').onclick=$('saveCurrentAsset').onclick=saveSelectionToLibrary;
-  $('smoothingMode').onchange=e=>{settings.curve_smoothing=e.target.value;settings.curve_smoothing_enabled=e.target.value!=='off';$('smoothingEnabled').checked=settings.curve_smoothing_enabled;save()};
-  $('smoothingEnabled').onchange=e=>{settings.curve_smoothing_enabled=e.target.checked;if(e.target.checked&&settings.curve_smoothing==='off'){settings.curve_smoothing='light';$('smoothingMode').value='light'}save();notify(e.target.checked?'Пассивное сглаживание включено':'Пассивное сглаживание выключено')};
+  function setCurveSmoothingEnabled(enabled,announce=true){
+    settings.curve_smoothing_enabled=Boolean(enabled);
+    if(settings.curve_smoothing_enabled&&settings.curve_smoothing==='off')settings.curve_smoothing='light';
+    $('smoothingMode').value=settings.curve_smoothing;
+    $('smoothingEnabled').checked=settings.curve_smoothing_enabled;
+    save();
+    if(announce)notify(settings.curve_smoothing_enabled?'Пассивное сглаживание включено':'Пассивное сглаживание выключено')
+  }
+  $('smoothingMode').onchange=e=>{settings.curve_smoothing=e.target.value;setCurveSmoothingEnabled(e.target.value!=='off',false)};
+  $('smoothingEnabled').onchange=e=>setCurveSmoothingEnabled(e.target.checked);
   $('smoothingSensitivity').oninput=e=>{settings.smoothing_sensitivity=Number(e.target.value);$('smoothingSensitivityValue').textContent=`${e.target.value}%`;save()};
   $('smoothingJitter').oninput=e=>{settings.smoothing_jitter_threshold=Number(e.target.value);$('smoothingJitterValue').textContent=`${e.target.value} px`;save()};
   document.querySelectorAll('[data-feature]').forEach(input=>input.onchange=()=>{settings.features[input.dataset.feature]=input.checked;save()});
@@ -3274,6 +5242,11 @@
   function showManagerError(message){const error=document.createElement('div');error.className='manager-error';error.textContent=message;$('managerBody').appendChild(error)}
   $('historyButton').onclick=async()=>{if(!apiReady||!currentProjectId){notify('История версий доступна при подключённом backend API; текущая копия сохраняется в браузере');return}try{const response=await fetch(`/api/projects/${encodeURIComponent(currentProjectId)}/revisions`);const result=await response.json();if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);const projectId=currentProjectId;showManager('История версий');const list=document.createElement('div');list.className='manager-list';result.revisions.forEach(revision=>list.appendChild(createManagerItem(`Версия ${revision.revision}`,revision.created_at,()=>{showManager('Восстановление версии');const message=document.createElement('p');message.className='manager-confirm';message.textContent=`Восстановить версию ${revision.revision}? Текущая версия останется в истории.`;const actions=document.createElement('div');actions.className='manager-confirm-actions';const cancel=document.createElement('button');cancel.type='button';cancel.className='secondary';cancel.textContent='Отмена';cancel.onclick=()=>$('historyButton').click();const confirmRestore=document.createElement('button');confirmRestore.type='button';confirmRestore.textContent='Восстановить';confirmRestore.onclick=async()=>{confirmRestore.disabled=true;try{await flushSave();const restoreResponse=await fetch(`/api/projects/${encodeURIComponent(projectId)}/restore`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:revision.revision,expected_revision:projectRevision})});const restored=await restoreResponse.json();if(!restoreResponse.ok)throw new Error(restored.error||`HTTP ${restoreResponse.status}`);projectRevision=restored.revision;projectDirty=false;saveBlocked=false;applyProjectData(restored.data);localStorage.setItem('floxzert-project',JSON.stringify(projectData()));history=[];redoStack=[];updateSaveStatus(`Восстановлена версия ${revision.revision}`);renderLayers();renderTimeline();render();$('managerModal').classList.add('hidden')}catch(error){showManagerError(error.message);confirmRestore.disabled=false}};actions.append(cancel,confirmRestore);$('managerBody').append(message,actions)} ,revision.revision===projectRevision)));$('managerBody').appendChild(list)}catch(error){updateSaveStatus('Не удалось загрузить историю','error');console.error('Version history failed',error)}};
   $('closeManager').onclick=()=>$('managerModal').classList.add('hidden');
+  function featureFlagStatus(id,enabled){
+    if(id===TEAM_SSO_FEATURE_ID)return enabled?'Флаг включён · доступен после настройки OIDC':'Флаг выключен';
+    if(id===COMMUNITY_FORUM_FEATURE_ID)return enabled?'Включено · доступно в Сообществе':'Выключено';
+    return enabled?'Флаг включён · модуль может быть недоступен':'Флаг выключен';
+  }
   function renderFeatureCatalog(){
     const catalog=$('featureCatalog');
     if(!catalog||!window.FloxFeatureCatalog)return;
@@ -3302,7 +5275,7 @@
         const b=document.createElement('b');
         b.textContent=name;
         const small=document.createElement('small');
-        small.textContent=settings.features[id]?'Флаг включён · модуль может быть недоступен':'Флаг выключен';
+        small.textContent=featureFlagStatus(id,Boolean(settings.features[id]));
         copy.append(b,small);
         const input=document.createElement('input');
         input.type='checkbox';
@@ -3310,7 +5283,8 @@
         input.checked=Boolean(settings.features[id]);
         input.onchange=()=>{
           settings.features[id]=input.checked;
-          small.textContent=input.checked?'Флаг включён · модуль может быть недоступен':'Флаг выключен';
+          small.textContent=featureFlagStatus(id,input.checked);
+          if(id===TEAM_SSO_FEATURE_ID)setAccountMode(accountMode);
           save();
         };
         card.append(icon,copy,input);
@@ -3438,6 +5412,63 @@
     {id:'fill-opacity',title:'Заливка и прозрачность',text:'Выберите фигуру, включите заливку, задайте цвет и настройте непрозрачность.'},
     {id:'blur-multiselect',title:'Размытие и Ctrl+ЛКМ',text:'Выберите несколько объектов Ctrl+ЛКМ и примените размытие к выделению.'}
   ];
+  let learningReviewState={assessments:{},certificate:null},learningReviewLoading=false,learningReviewLoaded=false,learningReviewUser='',learningReviewError='';
+  function learningAccountKey(){
+    const account=JSON.parse(localStorage.getItem('floxzert-account')||'null');
+    return account?.id||account?.email||''
+  }
+  async function loadLearningReview(force=false){
+    const user=learningAccountKey(),hasCloudAccount=Boolean(cloudApiBase&&localStorage.getItem('floxzert-cloud-token'));
+    if(user!==learningReviewUser){
+      learningReviewUser=user;learningReviewState={assessments:{},certificate:null};
+      learningReviewLoaded=false;learningReviewLoading=false;learningReviewError=''
+    }
+    if(!hasCloudAccount){learningReviewLoaded=true;return}
+    if(learningReviewLoading||learningReviewLoaded&&!force)return;
+    learningReviewLoading=true;
+    try{
+      const response=await fetch('/api/learning'),result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      learningReviewState={assessments:result.assessments||{},certificate:result.certificate||null};
+      learningReviewLoaded=true;learningReviewError=''
+    }catch(error){
+      console.error('Learning review status failed',error);
+      learningReviewLoaded=true;learningReviewError=error.message||'ошибка сервера'
+    }finally{
+      learningReviewLoading=false;
+      renderLearningResources()
+    }
+  }
+  async function submitLearningAssessment(assessmentId,progressKey,progressId){
+    if(!cloudApiBase||!localStorage.getItem('floxzert-cloud-token')){
+      notify('Проверка работы и сертификат доступны после входа в облачный аккаунт');return
+    }
+    if(!apiReady||!currentProjectId){
+      notify('Сначала откройте или сохраните проект в облако');return
+    }
+    try{
+      await flushSave();
+      const response=await fetch('/api/learning/submit',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({project_id:currentProjectId,assessment_id:assessmentId})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      learningReviewState={assessments:result.assessments||{},certificate:result.certificate||null};
+      learningReviewLoaded=true;
+      if(result.passed){
+        if(progressKey){
+          const progress=JSON.parse(localStorage.getItem(progressKey)||'{}');
+          progress[progressId]=true;localStorage.setItem(progressKey,JSON.stringify(progress))
+        }
+        notify(result.certificate?'Работа проверена. Сертификат курса выдан.':'Работа проверена и зачтена')
+      }else notify(`Работа пока не зачтена: ${(result.missing||[]).join('; ')}`);
+      queueCloudSyncState();renderLearningResources()
+    }catch(error){
+      console.error('Learning assessment submission failed',error);
+      notify(`Не удалось проверить работу: ${error.message}`)
+    }
+  }
   function createLearningTemplate(kind){
     const base={
       schema_version:1,format:'FLOSK',format_version:1,name:'Новый проект',
@@ -3493,6 +5524,7 @@
   function renderLearningResources(){
     const templates=$('learningTemplates'),challenges=$('learningChallenges');
     const tutorials=$('learningTutorials'),community=$('learningCommunity');
+    void loadLearningReview();
     if(templates){
       templates.replaceChildren();
       for(const template of LEARNING_TEMPLATES){
@@ -3506,37 +5538,30 @@
     }
     if(challenges){
       challenges.replaceChildren();
-      const progress=JSON.parse(localStorage.getItem('floxzert-learning-challenges')||'{}');
       for(const challenge of LEARNING_CHALLENGES){
-        const card=document.createElement('div');card.className='learning-template-card'+(progress[challenge.id]?' completed':'');
+        const assessmentId=`challenge:${challenge.id}`,passed=Boolean(learningReviewState.assessments[assessmentId]);
+        const card=document.createElement('div');card.className='learning-template-card'+(passed?' completed':'');
         const title=document.createElement('b');title.textContent=challenge.name;
         const description=document.createElement('small');description.textContent=challenge.description;
-        const button=document.createElement('button');button.type='button';button.textContent=progress[challenge.id]?'Выполнено':'Отметить выполненным';
-        button.onclick=()=>{
-          progress[challenge.id]=!progress[challenge.id];
-          localStorage.setItem('floxzert-learning-challenges',JSON.stringify(progress));
-          queueCloudSyncState();
-          renderLearningResources();
-        };
-        card.append(title,description,button);challenges.appendChild(card);
+        const status=document.createElement('small');status.textContent=passed?'Проверено сервером':learningReviewLoading?'Загружаем статус проверки…':learningReviewError?`Не удалось загрузить статус: ${learningReviewError}`:!cloudApiBase||!localStorage.getItem('floxzert-cloud-token')?'Войдите в облачный аккаунт для проверки':!currentProjectId?'Откройте или сохраните проект в облако':'Выполните задание в текущем проекте для проверки';
+        const button=document.createElement('button');button.type='button';button.textContent=passed?'Отправить повторно':'Отправить работу на проверку';
+        button.disabled=learningReviewLoading;
+        button.onclick=()=>submitLearningAssessment(assessmentId,'floxzert-learning-challenges',challenge.id);
+        card.append(title,description,status,button);challenges.appendChild(card);
       }
     }
     if(tutorials){
       tutorials.replaceChildren();
-      const progress=JSON.parse(localStorage.getItem('floxzert-tutorial-progress')||'{}');
       for(const tutorial of OFFICIAL_TUTORIALS){
-        const card=document.createElement('div');card.className='learning-template-card'+(progress[tutorial.id]?' completed':'');
+        const assessmentId=`tutorial:${tutorial.id}`,passed=Boolean(learningReviewState.assessments[assessmentId]);
+        const card=document.createElement('div');card.className='learning-template-card'+(passed?' completed':'');
         const title=document.createElement('b');title.textContent=tutorial.title;
         const text=document.createElement('small');text.textContent=tutorial.text;
-        const button=document.createElement('button');button.type='button';button.textContent=progress[tutorial.id]?'Урок пройден':'Пройти урок';
-        button.onclick=()=>{
-          progress[tutorial.id]=true;
-          localStorage.setItem('floxzert-tutorial-progress',JSON.stringify(progress));
-          markLearningComplete(`Урок: ${tutorial.title}`);
-          queueCloudSyncState();
-          renderLearningResources();
-        };
-        card.append(title,text,button);tutorials.appendChild(card);
+        const status=document.createElement('small');status.textContent=passed?'Практическое задание проверено сервером':learningReviewLoading?'Загружаем статус проверки…':learningReviewError?`Не удалось загрузить статус: ${learningReviewError}`:!cloudApiBase||!localStorage.getItem('floxzert-cloud-token')?'Войдите в облачный аккаунт для проверки':!currentProjectId?'Откройте или сохраните проект в облако':'Выполните задание в текущем проекте для проверки';
+        const button=document.createElement('button');button.type='button';button.textContent=passed?'Отправить повторно':'Отправить работу на проверку';
+        button.disabled=learningReviewLoading;
+        button.onclick=()=>submitLearningAssessment(assessmentId,'floxzert-tutorial-progress',tutorial.id);
+        card.append(title,text,status,button);tutorials.appendChild(card);
       }
     }
     if(community){
@@ -3545,20 +5570,25 @@
       const forumTitle=document.createElement('b');forumTitle.textContent='Форум сообщества';
       const forumText=document.createElement('small');forumText.textContent='Друзья, проекты и тулбокс доступны в разделе совместной работы.';
       const forumButton=document.createElement('button');forumButton.type='button';forumButton.textContent='Открыть сообщество';
-      forumButton.onclick=()=>openSocial('friends');
+      forumButton.onclick=()=>openSocial('forum');
       forumCard.append(forumTitle,forumText,forumButton);
       const certificateCard=document.createElement('div');certificateCard.className='learning-template-card';
       const certificateTitle=document.createElement('b');certificateTitle.textContent='Сертификация';
-      const challengeProgress=JSON.parse(localStorage.getItem('floxzert-learning-challenges')||'{}');
-      const tutorialProgress=JSON.parse(localStorage.getItem('floxzert-tutorial-progress')||'{}');
-      const challengeCount=LEARNING_CHALLENGES.filter(item=>challengeProgress[item.id]).length;
-      const tutorialCount=OFFICIAL_TUTORIALS.filter(item=>tutorialProgress[item.id]).length;
+      const passedCount=Object.keys(learningReviewState.assessments).length;
       const certificateText=document.createElement('small');
-      certificateText.textContent=`Прогресс: ${tutorialCount}/${OFFICIAL_TUTORIALS.length} уроков, ${challengeCount}/${LEARNING_CHALLENGES.length} челленджей. Сертификат выдаётся только после серверной проверки работы.`;
-      const certificateButton=document.createElement('button');certificateButton.type='button';certificateButton.textContent='Проверить готовность';
-      certificateButton.onclick=()=>{
-        const ready=tutorialCount===OFFICIAL_TUTORIALS.length&&challengeCount===LEARNING_CHALLENGES.length;
-        notify(ready?'Работа готова к серверной проверке':'Ещё не выполнены все обязательные уроки и челленджи');
+      certificateText.textContent=learningReviewState.certificate
+        ?`Курс пройден. Сертификат ${learningReviewState.certificate.id} выдан ${learningReviewState.certificate.issued_at}.`
+        :!cloudApiBase||!localStorage.getItem('floxzert-cloud-token')
+          ?'Войдите в облачный аккаунт, чтобы отправлять работы на проверку и получить сертификат.'
+          :learningReviewError
+            ?`Не удалось загрузить статус проверки: ${learningReviewError}`
+            :`Проверено сервером: ${passedCount}/7 заданий. Сертификат выдаётся после успешной проверки всех работ.`;
+      const certificateButton=document.createElement('button');certificateButton.type='button';certificateButton.textContent='Обновить статус сертификата';
+      certificateButton.disabled=!cloudApiBase||!localStorage.getItem('floxzert-cloud-token')||learningReviewLoading;
+      certificateButton.onclick=async()=>{
+        await loadLearningReview(true);
+        if(learningReviewState.certificate)notify(`Сертификат курса: ${learningReviewState.certificate.id}`);
+        else notify(`Проверено ${Object.keys(learningReviewState.assessments).length} из 7 работ`)
       };
       certificateCard.append(certificateTitle,certificateText,certificateButton);
       community.append(forumCard,certificateCard);
@@ -3614,7 +5644,9 @@
     $('accountMagicLinkRequest').classList.toggle('hidden',!cloudEnabled||registering);
     $('accountEmailVerificationResend').classList.toggle('hidden',!cloudEnabled||registering);
     $('accountPasswordResetRequest').classList.toggle('hidden',!cloudEnabled||registering);
-    $('accountSsoContinue').classList.toggle('hidden',!cloudEnabled||registering);
+    $('accountSsoContinue').classList.toggle(
+      'hidden',!cloudEnabled||registering||!settings.features[TEAM_SSO_FEATURE_ID]
+    );
     $('accountLogout').classList.toggle('hidden',!cloudEnabled||!localStorage.getItem('floxzert-cloud-token'));
     $('saveCloudProfile').classList.toggle('hidden',!cloudEnabled||registering||!localStorage.getItem('floxzert-cloud-token'));
     $('accountSubmit').textContent=cloudEnabled?(registering?'Создать аккаунт':'Войти'):'Сохранить локальный профиль';
@@ -3807,18 +5839,25 @@
     }finally{button.disabled=false}
   };
   $('accountSsoContinue').onclick=async()=>{
-    const email=$('accountEmail').value.trim();
+    const email=$('accountEmail').value.trim(),button=$('accountSsoContinue');
     if(!cloudApiBase||!email){$('accountStatus').textContent='Укажите рабочий email для поиска корпоративного SSO.';return}
+    if(!$('accountEmail').checkValidity()){$('accountEmail').reportValidity();return}
+    const state=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const returnTo=desktopLocalAI?'floxzert://oauth/complete':location.origin+location.pathname;
+    const startUrl=`${cloudApiBase}/api/auth/sso/oidc/start?${new URLSearchParams({email,state,return_to:returnTo})}`;
+    button.disabled=true;
     try{
-      const response=await fetch('/api/auth/sso/discover',{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})
-      });
-      const result=await response.json();
-      if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
-      if(!result.sso){$('accountStatus').textContent='Для этого домена корпоративный SSO не настроен.';return}
-      $('accountStatus').textContent=`Организация «${result.organization.name}» использует OIDC SSO. Авторизация через провайдера ещё не активирована.`;
+      if(desktopLocalAI){
+        localStorage.setItem('floxzert-oauth-state',state);
+        await window.floxDesktop.startOAuth('oidc',startUrl);
+      }else{
+        sessionStorage.setItem('floxzert-oauth-state',state);
+        location.assign(startUrl);
+      }
     }catch(error){
+      (desktopLocalAI?localStorage:sessionStorage).removeItem('floxzert-oauth-state');
       $('accountStatus').textContent=error.message||'Не удалось проверить корпоративный вход.';
+      button.disabled=false;
     }
   };
   $('accountMagicLinkRequest').onclick=async()=>{
@@ -4077,10 +6116,18 @@
     ['[data-tool="polygon"]','Многоугольники и звёзды','Выберите многоугольник, треугольник или звезду и тяните по холсту. Количество углов и скругление настраиваются в свойствах.'],
     ['[data-tool="text"]','Текст (T)','Кликните по холсту и напечатайте надпись. Шрифт, размер и цвет меняются в панели свойств.'],
     ['[data-tool="lasso"]','Лассо','Обведите объекты свободной линией, чтобы выделить их вместе, даже если они лежат вперемешку.'],
+    ['[data-tool="polygonLasso"]','Полигональное выделение','Нажимайте по холсту, чтобы поставить вершины контура, затем замкните его. Подходит для точного выделения области по прямым сторонам.'],
+    ['[data-tool="quick"]','Быстрое выделение','Проведите кистью по объектам, которые нужно выбрать. Размер кисти настраивается в панели инструмента; добавление и вычитание задаются режимом выделения.'],
+    ['[data-tool="magic"]','Волшебная палочка','Щёлкните по похожей области, чтобы выделить её по цвету. Допуск цвета настраивается в свойствах инструмента.'],
+    ['[data-tool="smartSplit"]','Вырезание и разделение объекта','Проведите кистью по объекту: вырезанная полоса станет отдельным объектом, а несвязанные оставшиеся части тоже можно будет двигать по отдельности. Несколько проходов позволяют получить больше двух фрагментов.'],
+    ['[data-tool="cloneStamp"]','Штамп клонирования','Выберите изображение, удерживайте Alt и щёлкните по области-источнику, затем проведите по месту ретуши. Размер кисти настраивается в контекстной панели; мазки можно отменить или очистить в свойствах изображения.'],
+    ['#brushMode','Ограничение мазка','Режимы «Только внутри» и «Только снаружи» ограничивают кисть маской выделенной фигуры, замкнутой области или альфой выбранного слоя.'],
     ['[data-tool="eyedropper"]','Пипетка','Кликните по любому месту холста, и его цвет станет текущим. Так легко подобрать точно такой же оттенок.'],
     ['[data-tool="blur"]','Размытие','Выберите инструмент и кликните по объекту, и он станет мягким. Силу задаёт радиус размытия в свойствах.'],
     ['#colorPickerButton','Цвета','Здесь выбираются цвета обводки и заливки. Меняйте цвет перед рисованием или у выделенного объекта: изменение применится сразу.'],
     ['#fillEnabled','Заливка и обводка','Включайте и отключайте заливку объекта. Толщина обводки фигур и линий настраивается рядом, в том числе при выключенной заливке.'],
+    ['#fillOpacity','Прозрачность заливки','Меняйте непрозрачность внутренней заливки независимо от обводки и общей непрозрачности объекта. Без выделения значение станет настройкой для новых объектов.'],
+    ['#strokeOpacity','Прозрачность обводки','Меняйте прозрачность контура независимо от заливки и общей прозрачности объекта. Без выделения значение станет настройкой для новых объектов.'],
     ['#objectOpacity','Прозрачность','Делает объект полупрозрачным: удобно для теней, дымки и стекла. У слоя есть собственная прозрачность.'],
     ['#gradientEnabled','Градиенты, тени и углы','Градиент плавно переходит между цветами: выберите тип, угол и остановки. Тень добавляет объём, а радиус скругления смягчает углы фигур.'],
     ['[data-panel="layers"]','Слои','Слой это отдельная прозрачная плёнка. Меняйте порядок и прозрачность слоёв, чтобы рисовать, не задевая остальное.'],
@@ -4095,23 +6142,21 @@
     ['#createMotionTween','Motion tween и easing','Автоматически рисует промежуточные кадры между ключевыми. Кривая easing определяет, едет ли объект равномерно, с разгоном или с торможением.'],
     ['#onionButton','Onion skin','Показывает бледные копии соседних кадров: видно, откуда движется объект, и рисовать плавнее.'],
     ['#playButton','Предпросмотр','Запускает анимацию. Скорость, зацикливание и диапазон повтора настраиваются рядом с таймлайном.'],
-    ['#smoothingEnabled','Сглаживание Flox','Распознаёт простые формы и выравнивает дрожащие линии. Работает прямо в браузере, без нейросети и без отправки данных.'],
     ['#canvasHint','Подсказки и команды','Нажмите ? для подсказок. Ctrl+K открывает командную палитру: введите название действия и выполните его, не ища кнопку.'],
     ['#exportTop','Экспорт PNG','Скачивает текущую сцену картинкой. Масштаб экспорта от 1× до 4× делает изображение крупнее и чётче.'],
     ['#downloadProject','Сохранение проекта','Проект сохраняется в браузере автоматически. Кнопка .flosk скачивает его файлом, который можно импортировать обратно.'],
-    ['#settingsButton','Настройки','Темы и акцентные цвета, каталог дополнительных функций, горячие клавиши с переназначением, чек-лист обучения и аккаунт с облачной синхронизацией.'],
-    ['#openAssistant','ИИ-ассистент','Подсказывает по рисованию и работе в редакторе. Память заполняется только после того, как вы явно сохраните ответ.'],
+    ['#settingsButton','Настройки и состояние функций','В настройках собраны темы, аккаунт, облако, обучение, горячие клавиши, каталог дополнительных функций, сглаживание линий и настройки ИИ-ассистента. Каталог показывает статус модулей: переключатель не реализует функцию, если она помечена «в разработке». Геометрическое сглаживание работает локально, без нейросети и отправки данных.'],
     ['#openSocial','Сообщество и справка','В «Сообществе» проекты, друзья и общий тулбокс. В «Справке» ответы на частые вопросы. Это обучение можно повторить в «Настройки» → «Обучение».']
   ];
   const onboardingSteps=TOUR_STEPS.map(([selector,title,description])=>({selector,title,description}));
   const firstRunStepSelectors=[
-    '#artboard','[data-tool="brush"]','[data-tool="fill"]','#fillEnabled','#objectOpacity',
+    '#artboard','[data-tool="brush"]','[data-tool="fill"]','#fillEnabled','#fillOpacity','#strokeOpacity','#objectOpacity',
     '[data-tool="lasso"]','#addFrame','#copyFrame','#playButton'
   ];
   const firstRunSteps=onboardingSteps.filter(step=>firstRunStepSelectors.includes(step.selector));
   let activeTourSteps=onboardingSteps;
   const LEARN_AUTO=[
-    ['[data-tool="eraser"]','Стереть ластиком'],['[data-tool="fill"]','Залить фигуру'],['[data-tool="line"]','Провести линию'],
+    ['[data-tool="eraser"]','Стереть ластиком'],['[data-tool="fill"]','Залить фигуру'],['[data-tool="cloneStamp"]','Ретушировать штампом'],['[data-tool="line"]','Провести линию'],
     ['[data-tool="ellipse"]','Создать эллипс'],['[data-tool="polygon"],[data-tool="star"],[data-tool="triangle"]','Создать многоугольник или звезду'],
     ['[data-tool="text"]','Добавить текст'],['[data-tool="lasso"]','Выделить лассо'],['[data-tool="eyedropper"]','Взять цвет пипеткой'],
     ['#gradientEnabled','Настроить градиент'],['#shadowEnabled','Добавить тень'],['#cornerRadius','Скруглить углы'],
@@ -4235,7 +6280,13 @@
     $('settingsModal').classList.add('hidden');
   };
   if($('openLocalAccount'))$('openLocalAccount').onclick=()=>{$('welcomeModal').classList.add('hidden');$('settingsModal').classList.remove('hidden');document.querySelector('[data-settings-tab="account"]').click()};
-  if($('restartGuide'))$('restartGuide').onclick=()=>{$('settingsModal').classList.add('hidden');$('welcomeContent').classList.remove('hidden');$('tourPanel').classList.add('hidden');activeTourSteps=onboardingSteps;$('welcomeModal').classList.remove('hidden');showTourStep(0)};
+  function startFullGuide(){
+    $('settingsModal').classList.add('hidden');
+    $('welcomeContent').classList.add('hidden');$('tourPanel').classList.remove('hidden');
+    activeTourSteps=onboardingSteps;$('welcomeModal').classList.remove('hidden');showTourStep(0)
+  }
+  if($('restartGuide'))$('restartGuide').onclick=startFullGuide;
+  if($('openGuide'))$('openGuide').onclick=startFullGuide;
   $('tourBack').onclick=()=>showTourStep(tourIndex-1);
   $('tourNext').onclick=()=>{if(tourIndex>=activeTourSteps.length-1)finishTour();else showTourStep(tourIndex+1)};
   function syncAccountOverview(profileOverride=null){
@@ -4466,6 +6517,21 @@
   }
   const savedSupportProfile=JSON.parse(localStorage.getItem('floxzert-account')||'null');
   if(savedSupportProfile)$('supportName').value=savedSupportProfile.name||'';
+  function syncBrushMaskControls(){
+    settings.brush_mode=['normal','inside','outside'].includes(settings.brush_mode)?settings.brush_mode:'normal';
+    settings.brush_mask_source=['selected_shape','closed_lines','layer_alpha'].includes(settings.brush_mask_source)?settings.brush_mask_source:'selected_shape';
+    $('brushMode').value=settings.brush_mode;$('brushMaskSource').value=settings.brush_mask_source;
+    $('brushMaskSourceRow').classList.toggle('hidden',settings.brush_mode==='normal');
+    const layerSelect=$('brushMaskLayer'),previous=settings.brush_mask_layer;
+    layerSelect.replaceChildren();
+    layers.forEach(layer=>{const option=document.createElement('option');option.value=layer.id;option.textContent=layer.name;option.disabled=layer.visible===false;layerSelect.appendChild(option)});
+    const selectedLayer=layers.find(layer=>layer.id===previous&&layer.visible!==false)
+      ||layers.find(layer=>layer.id===activeLayer&&layer.visible!==false)
+      ||layers.find(layer=>layer.visible!==false)
+      ||layers[0];
+    if(selectedLayer){settings.brush_mask_layer=selectedLayer.id;layerSelect.value=selectedLayer.id}
+    $('brushMaskLayerRow').classList.toggle('hidden',settings.brush_mode==='normal'||settings.brush_mask_source!=='layer_alpha')
+  }
   function syncEditorControls(){
     $('backgroundColor').value=settings.background_color||'#fbfaf7';
     settings.brush_size=Math.max(1,Math.min(80,Number(settings.brush_size)||8));settings.blur_radius=Math.max(1,Math.min(80,Number(settings.blur_radius)||8));
@@ -4473,9 +6539,32 @@
     if(settings.curve_smoothing_enabled===true&&settings.curve_smoothing==='off')settings.curve_smoothing='light';
     settings.smoothing_sensitivity=Math.max(0,Math.min(100,Number(settings.smoothing_sensitivity)||0));
     settings.smoothing_jitter_threshold=Math.max(1,Math.min(30,Number(settings.smoothing_jitter_threshold)||6));
+    const magicTolerance=Number(settings.magic_tolerance);
+    settings.magic_tolerance=Number.isFinite(magicTolerance)?Math.max(0,Math.min(255,magicTolerance)):32;
+    $('magicTolerance').value=settings.magic_tolerance;$('magicToleranceValue').textContent=String(settings.magic_tolerance);
+    const quickSelectionSize=Number(settings.quick_selection_size);
+    settings.quick_selection_size=Number.isFinite(quickSelectionSize)?Math.max(10,Math.min(200,quickSelectionSize)):48;
+    $('quickSelectSize').value=settings.quick_selection_size;$('quickSelectSizeValue').textContent=`${settings.quick_selection_size} px`;
+    const smartSplitSize=Number(settings.smart_split_size);
+    settings.smart_split_size=Number.isFinite(smartSplitSize)?Math.max(4,Math.min(100,smartSplitSize)):24;
+    $('smartSplitSize').value=settings.smart_split_size;$('smartSplitSizeValue').textContent=`${settings.smart_split_size} px`;
+    settings.blur_type=['gaussian','motion','surface'].includes(settings.blur_type)?settings.blur_type:'gaussian';
+    $('blurType').value=settings.blur_type;
+    const fillOpacity=Number(settings.fill_opacity);
+    settings.fill_opacity=Number.isFinite(fillOpacity)?Math.max(0,Math.min(100,fillOpacity)):100;
+    const strokeOpacity=Number(settings.stroke_opacity);
+    settings.stroke_opacity=Number.isFinite(strokeOpacity)?Math.max(0,Math.min(100,strokeOpacity)):100;
     const shapeStrokeWidth=Number(settings.shape_stroke_width);
     settings.shape_stroke_width=Number.isFinite(shapeStrokeWidth)?Math.max(0,Math.min(80,shapeStrokeWidth)):4;
-    syncToolWidthControl();$('blurRadius').value=settings.blur_radius;
+    settings.fill_pattern=['none','dots','grid','stripes','checker'].includes(settings.fill_pattern)?settings.fill_pattern:'none';
+    settings.fill_pattern_size=Math.max(8,Math.min(128,Number(settings.fill_pattern_size)||24));
+    settings.fill_pattern_color=/^#[0-9a-f]{6}$/i.test(settings.fill_pattern_color||'')?settings.fill_pattern_color:'#e05d8a';
+    const validSwatches=Array.isArray(settings.color_swatches)?settings.color_swatches.filter(color=>/^#[0-9a-f]{6}$/i.test(color)).slice(0,24):[];
+    settings.color_swatches=validSwatches.length?validSwatches:['#f0a36b','#e05d8a','#20202a','#73c9a0','#579bea'];
+    settings.color_history=Array.isArray(settings.color_history)?settings.color_history.filter(color=>/^#[0-9a-f]{6}$/i.test(color)).slice(0,16):[];
+    renderColorSwatches();
+    $('fillPattern').value=settings.fill_pattern;$('fillPatternSize').value=settings.fill_pattern_size;$('fillPatternColor').value=settings.fill_pattern_color;
+    syncToolWidthControl();$('blurRadius').value=settings.blur_radius;$('strokeOpacity').value=settings.stroke_opacity;$('strokeOpacityValue').textContent=`${settings.stroke_opacity}%`;$('fillOpacity').value=settings.fill_opacity;$('fillOpacityValue').textContent=`${settings.fill_opacity}%`;syncBrushMaskControls();
     $('gridToggle').classList.toggle('active',settings.grid_enabled===true);$('gridToggle').setAttribute('aria-pressed',String(settings.grid_enabled===true));
     $('gridSize').value=String(settings.grid_size||100);$('gridSnap').checked=settings.grid_snap_enabled===true;
     $('gridDiagonals').checked=settings.grid_diagonals_enabled===true;
@@ -4487,7 +6576,7 @@
     settings.fill_color=/^#[0-9a-f]{6}$/i.test(settings.fill_color||'')?settings.fill_color:'#f0a36b';
     settings.shadow_color=/^#[0-9a-f]{6}$/i.test(settings.shadow_color||'')?settings.shadow_color:'#20202a';
     settings.shadow_enabled=settings.shadow_enabled===true;
-    syncFrameQualityLabel();syncColors()
+    syncFrameQualityLabel();syncColors();syncSelectionPropertyControls()
   }
   const applyProjectDataBase=applyProjectData;
   applyProjectData=function(data){
@@ -4510,7 +6599,7 @@
   document.addEventListener('keyup',releaseHeldShortcut);
   window.addEventListener('blur',()=>{activeShortcutContext='global';clearPendingShortcutStates()});
   window.addEventListener('beforeunload',()=>{if(projectDirty){try{localStorage.setItem('floxzert-project',JSON.stringify(projectData()))}catch(error){console.error('Emergency local save failed',error)}}});
-  renderLayers();renderTimeline();render();applyZoom();renderFeatureCatalog();renderLearning();renderLearningResources();
+  loadProjectPlugins();renderLayers();renderTimeline();render();applyZoom();renderFeatureCatalog();renderLearning();renderLearningResources();
   void (async()=>{
     await oauthReturnPromise;
     await initializeProjectStorage();

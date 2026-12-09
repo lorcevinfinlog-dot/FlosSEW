@@ -26,6 +26,7 @@
         <button class="share-button" id="downloadProject" title="Сохранить проект .flosk в установленном приложении">Сохранить .flosk</button>
         <a class="desktop-download-button" id="desktopDownloadButton" href="https://drive.google.com/file/d/1ruA_o30QCkwY-ENWMMKTVzl2BIR1rWmO/view?usp=sharing" title="Скачать настольную версию FloxZert для Windows" aria-label="Скачать FloxZert для Windows">Скачать Desktop</a>
         <button class="export-button" id="exportTop">Экспорт <span>↗</span></button>
+        <button class="support-button" id="openGuide" title="Открыть интерактивный гайд по редактору">Гайд</button>
         <button class="support-button" id="openSupport" title="Техподдержка и справка">Справка</button>
         <button class="support-button" id="openSocial" title="Проекты, друзья и совместная работа">Сообщество</button>
         <button class="avatar" aria-label="Профиль">А</button>
@@ -47,12 +48,17 @@
           <button class="tool" data-tool="triangle" title="Треугольник"><span>△</span></button>
           <button class="tool" data-tool="polygon" title="Многоугольник"><span>⬡</span></button>
           <button class="tool" data-tool="star" title="Звезда"><span>☆</span></button>
+          <button class="tool" data-tool="model3d" title="3D-примитив"><span>◇</span></button>
           <button class="tool" data-tool="text" title="Текст (T)"><span>T</span></button>
         </div>
         <div class="rail-divider"></div>
         <div class="tool-group">
           <button class="tool" data-tool="lasso" title="Свободное лассо: обведите объект. Shift — добавить, Alt — вычесть, Ctrl/Cmd — переключить"><span>⌒</span></button>
-          <button class="tool" data-tool="magic" title="Быстрое выделение"><span>✧</span></button>
+          <button class="tool" data-tool="polygonLasso" title="Полигональное рисование: щёлкайте, чтобы задать вершины; Ctrl+Enter, Enter или двойной щелчок создаёт фигуру. Заливка управляется флажком «Заливка»"><span>⬠</span></button>
+          <button class="tool" data-tool="quick" title="Быстрое выделение кистью (Shift+V). Проведите по объектам; Shift — добавить, Alt — вычесть, Ctrl/Cmd — переключить"><span>✥</span></button>
+          <button class="tool" data-tool="smartSplit" title="Вырезать часть объекта: проведите кистью насквозь от края до края. Останется объект с прозрачным разрезом, а вырезанная полоса будет выделена для перемещения"><span>✂</span></button>
+          <button class="tool" data-tool="magic" title="Волшебная палочка: клик выбирает объекты в заданном диапазоне цвета заливки или обводки. Shift — добавить, Alt — вычесть, Ctrl/Cmd — переключить"><span>✧</span></button>
+          <button class="tool" data-tool="cloneStamp" title="Штамп клонирования: Alt+клик задаёт источник; проведите кистью по выбранному изображению"><span>⧉</span></button>
           <button class="tool" data-tool="blur" title="Размытие"><span>◌</span></button>
           <button class="tool" data-tool="eyedropper" title="Пипетка"><span>◉</span></button>
         </div>
@@ -75,6 +81,18 @@
               <label>Цвет тени<input id="shadowColor" type="color" value="#20202a"></label>
               <label class="shadow-toggle"><input id="shadowEnabled" type="checkbox"> Включить тень</label>
             </div>
+            <div class="swatch-section">
+              <div class="swatch-heading"><strong>Свотчи</strong><button type="button" id="addSwatch" title="Добавить текущий цвет">＋</button></div>
+              <div id="colorSwatches" class="color-swatches-grid"></div>
+              <strong>История пипетки</strong>
+              <div id="colorHistory" class="color-swatches-grid"></div>
+            </div>
+            <div class="palette-tools">
+              <div class="swatch-heading"><strong>Гармония палитры</strong><select id="paletteHarmony" aria-label="Тип цветовой гармонии"><option value="analogous">Аналоговая</option><option value="complementary">Дополнительная</option><option value="triadic">Триада</option><option value="split">Раздельная</option></select></div>
+              <button type="button" id="generatePalette" class="palette-action">Создать палитру</button>
+              <div id="generatedPalette" class="color-swatches-grid"></div>
+              <div class="contrast-row"><span id="contrastPreview">Контраст</span><output id="contrastRatio">—</output></div>
+            </div>
           </div>
         </div>
       </aside>
@@ -86,6 +104,15 @@
             <span class="context-separator"></span>
             <label class="compact-control"><span id="toolWidthLabel">Размер</span> <input id="brushSize" type="number" min="1" max="80" value="8"><span>px</span></label>
             <label class="compact-control">Непрозрачность <input id="opacity" type="range" min="5" max="100" value="100"><b id="opacityValue">100%</b></label>
+            <label class="compact-control hidden" id="magicToleranceControl" title="Максимальная разница каждого RGB-канала">
+              Допуск цвета <input id="magicTolerance" type="range" min="0" max="255" value="32" aria-label="Допуск цвета для волшебной палочки"><b id="magicToleranceValue">32</b>
+            </label>
+            <label class="compact-control hidden" id="quickSelectSizeControl" title="Диаметр кисти быстрого выделения">
+              Размер выделения <input id="quickSelectSize" type="range" min="10" max="200" value="48" aria-label="Диаметр кисти быстрого выделения"><b id="quickSelectSizeValue">48 px</b>
+            </label>
+            <label class="compact-control hidden" id="smartSplitSizeControl" title="Ширина отделяемой полосы">
+              Ширина разделения <input id="smartSplitSize" type="range" min="4" max="100" value="24" aria-label="Ширина умного разделения"><b id="smartSplitSizeValue">24 px</b>
+            </label>
             <label class="compact-control hidden" id="strokeWidthContextControl" title="Толщина обводки выделенного объекта">Обводка <input id="strokeWidthContext" type="number" min="0" max="80" value="4"><span>px</span></label>
             <label class="check-control"><input type="checkbox" id="fillEnabled" checked> Заливка</label>
             <button class="context-button" id="strokeStyleButton">Обводка <span>⌄</span></button>
@@ -169,7 +196,7 @@
               <div class="frame-rows" id="frameRows"></div>
             </div>
           </div>
-          <div class="timeline-foot"><span>Кадр <b id="currentFrameLabel">1</b> из <span id="frameCountLabel">12</span></span><span class="timeline-foot-right">Длительность <b>1.0 c</b> <span class="foot-divider"></span> <button id="newScene">＋ Новая сцена</button></span></div>
+          <div class="timeline-foot"><span>Кадр <b id="currentFrameLabel">1</b> из <span id="frameCountLabel">12</span></span><span class="timeline-foot-right">Длительность <b>1.0 c</b> <span class="foot-divider"></span> <button id="exportPngSequence" title="Экспортировать диапазон кадров PNG в ZIP">PNG → ZIP</button><button id="exportAudioMix" title="Свести аудиоклипы с автоматизацией и экспортировать WAV">Экспорт WAV</button><button id="exportAnimationWebM" title="Экспортировать анимационные кадры в WebM без встроенных медиа и звука">Видео WebM</button><button id="newScene">＋ Новая сцена</button></span></div>
         </section>
       </section>
 
@@ -194,6 +221,20 @@
             <div class="dimension-row compact-row"><label>Частота кадров <input value="12 FPS"></label><label>Фон <input id="backgroundColor" type="color" value="#fbfaf7"></label></div>
             <div class="frame-quality-setting"><label for="frameQuality">Пиксели PNG-кадра</label><select id="frameQuality" aria-label="Масштаб пикселей кадра PNG"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select><small id="frameQualityValue">1920 × 1200 px</small></div>
           </div>
+          <div class="panel-section hidden" id="mediaPreviewSection">
+            <div class="section-title"><span>Предпросмотр медиа</span></div>
+            <audio id="audioPreview" class="media-preview hidden" controls preload="metadata" aria-label="Воспроизведение выбранного аудио"></audio>
+            <video id="videoPreview" class="media-preview hidden" controls preload="metadata" playsinline aria-label="Воспроизведение выбранного видео"></video>
+            <div class="media-track-controls">
+              <label>Начальный кадр<input id="mediaClipStart" type="number" min="1" max="5000" value="1"></label>
+              <label>Длительность, кадров<input id="mediaClipDuration" type="number" min="1" max="5000" value="1"></label>
+              <label>Громкость<input id="mediaClipVolume" type="range" min="0" max="100" step="1" value="100"></label>
+              <label>Fade-in, кадров<input id="mediaClipFadeIn" type="number" min="0" max="5000" value="0"></label>
+              <label>Fade-out, кадров<input id="mediaClipFadeOut" type="number" min="0" max="5000" value="0"></label>
+            </div>
+            <div class="media-automation-controls"><button id="addAudioVolumeKeyframe" type="button">Добавить ключ громкости</button><button id="removeAudioVolumeKeyframe" type="button">Удалить ключ</button></div>
+            <small id="mediaVolumeAutomationState" class="media-preview-note">Громкость, fade-in и fade-out управляются по кадрам клипа.</small>
+          </div>
           <div class="panel-section">
             <div class="section-title"><span>Инструмент</span><span class="tiny-badge" id="toolBadge">MOVE</span></div>
             <div class="property-row"><span>Заливка</span><label class="switch"><input type="checkbox" id="panelFill" checked><span></span></label></div>
@@ -201,15 +242,23 @@
             <div class="property-row"><span>Градиент для новых фигур</span><label class="switch"><input type="checkbox" id="gradientEnabled"><span></span></label></div>
             <div class="property-row"><span>Тип градиента</span><select id="gradientType"><option value="linear">Линейный</option><option value="radial">Радиальный</option></select></div>
             <div class="property-row"><span>Угол</span><div class="value-input"><input id="gradientAngle" type="number" min="-360" max="360" value="0"><small>°</small></div></div>
+            <div class="property-row"><span>Узор заливки</span><select id="fillPattern"><option value="none">Без узора</option><option value="dots">Точки</option><option value="grid">Сетка</option><option value="stripes">Полосы</option><option value="checker">Шашки</option></select></div>
+            <div class="property-row"><span>Размер узора</span><div class="value-input"><input id="fillPatternSize" type="number" min="8" max="128" value="24"><small>px</small></div></div>
+            <div class="property-row"><span>Цвет узора</span><input id="fillPatternColor" type="color" value="#e05d8a"></div>
             <div id="gradientStops" class="gradient-stops"></div>
             <div class="quick-actions"><button id="addGradientStop" type="button">＋ Стоп</button><button id="applyGradient" type="button">Применить к выделенному</button></div>
             <div class="quick-actions"><button id="removeGradient" type="button">Убрать градиент</button></div>
             <div class="property-row"><span>Толщина обводки</span><div class="value-input stroke-width-input"><button type="button" id="strokeWidthDown" aria-label="Уменьшить толщину обводки" title="Уменьшить на 1 px">−</button><input id="strokeWidth" type="number" min="0" max="80" value="4"><button type="button" id="strokeWidthUp" aria-label="Увеличить толщину обводки" title="Увеличить на 1 px">+</button><small>px</small></div></div>
             <div class="property-row"><span>Скругление углов</span><div class="value-input"><input id="cornerRadius" type="number" min="0" max="300" value="18" disabled><small>px</small></div></div>
             <div class="property-row"><span>Стиль обводки</span><select id="strokeStyle"><option value="solid">Сплошная</option><option value="dashed">Пунктирная</option><option value="dotted">Точечная</option></select></div>
+            <div class="property-row"><label for="fillOpacity">Непрозрачность заливки</label><div class="range-value"><input type="range" id="fillOpacity" min="0" max="100" value="100"><small id="fillOpacityValue">100%</small></div></div>
+            <div class="property-row"><label for="strokeOpacity">Непрозрачность обводки</label><div class="range-value"><input type="range" id="strokeOpacity" min="0" max="100" value="100"><small id="strokeOpacityValue">100%</small></div></div>
             <div class="property-row"><span>Непрозрачность</span><div class="range-value"><input type="range" id="objectOpacity" min="0" max="100" value="100"><small id="objectOpacityValue">100%</small></div></div>
             <div class="property-row hidden" id="blurSettings"><label for="blurRadius">Радиус размытия</label><div class="value-input"><input id="blurRadius" type="number" min="1" max="80" value="8"><small>px</small></div></div>
-            <div class="property-row"><span>Режим кисти</span><select id="brushMode"><option value="normal">Обычный</option><option disabled>Внутри линий — в разработке</option><option disabled>Снаружи линий — в разработке</option></select></div>
+            <div class="property-row hidden" id="blurTypeSettings"><label for="blurType">Тип размытия</label><select id="blurType"><option value="gaussian">Gaussian</option><option value="motion">Motion</option><option value="surface">Surface</option></select></div>
+            <div class="property-row"><label for="brushMode">Режим кисти</label><select id="brushMode"><option value="normal">Обычный</option><option value="inside">Только внутри</option><option value="outside">Только снаружи</option></select></div>
+            <div class="property-row hidden" id="brushMaskSourceRow"><label for="brushMaskSource">Ограничивать по</label><select id="brushMaskSource"><option value="selected_shape">Выделенной фигуре</option><option value="closed_lines">Замкнутой области</option><option value="layer_alpha">Альфе слоя</option></select></div>
+            <div class="property-row hidden" id="brushMaskLayerRow"><label for="brushMaskLayer">Слой-маска</label><select id="brushMaskLayer"></select></div>
             <div class="property-row"><span>Нажим пера</span><label class="switch"><input type="checkbox" id="pressure"><span></span></label></div>
           </div>
           <div class="panel-section quick-actions-section">
@@ -218,7 +267,53 @@
               <button id="removeFill"><span>◒</span> Удалить заливку</button>
               <button id="removeStroke"><span>⌿</span> Удалить обводку</button>
             </div>
+            <div class="quick-actions">
+              <button id="adjustGrayscale" title="Применить чёрно-белую коррекцию">B&amp;W</button>
+              <button id="adjustVibrance" title="Усилить цвета">Vibrance</button>
+              <button id="adjustLevels" title="Усилить контраст">Levels</button>
+            </div>
+            <div id="imageRetouchControls" class="image-retouch-controls hidden">
+              <div class="section-title"><span>Неразрушающая ретушь</span><button type="button" id="resetImageAdjustments">Сбросить</button></div>
+              <div class="image-lut-actions"><button type="button" id="importImageLut">Импорт 3D LUT (.cube)</button><button type="button" id="resetImageLut" disabled>Убрать LUT</button></div>
+              <input id="imageLutFile" type="file" accept=".cube,text/plain" hidden>
+              <small id="imageLutStatus">LUT не загружен</small>
+              <label>Экспозиция <input data-image-adjustment="exposure" type="range" min="-4" max="4" step="0.1" value="0"></label>
+              <label>Контраст <input data-image-adjustment="contrast" type="range" min="-100" max="100" step="1" value="0"></label>
+              <label>Насыщенность <input data-image-adjustment="saturation" type="range" min="-100" max="100" step="1" value="0"></label>
+              <label>Vibrance <input data-image-adjustment="vibrance" type="range" min="-100" max="100" step="1" value="0"></label>
+              <label>Цветовой тон <input data-image-adjustment="hue" type="range" min="-180" max="180" step="1" value="0"></label>
+              <label>Температура <input data-image-adjustment="temperature" type="range" min="-100" max="100" step="1" value="0"></label>
+              <label>Оттенок <input data-image-adjustment="tint" type="range" min="-100" max="100" step="1" value="0"></label>
+              <label>Тени <input data-image-adjustment="shadows" type="range" min="-100" max="100" step="1" value="0"></label>
+              <label>Света <input data-image-adjustment="highlights" type="range" min="-100" max="100" step="1" value="0"></label>
+              <label>Чёрная точка <input data-image-adjustment="blackPoint" type="range" min="0" max="100" step="1" value="0"></label>
+              <label>Белая точка <input data-image-adjustment="whitePoint" type="range" min="155" max="255" step="1" value="255"></label>
+              <label>Гамма <input data-image-adjustment="gamma" type="range" min="0.25" max="4" step="0.05" value="1"></label>
+              <label>Резкость <input data-image-adjustment="sharpen" type="range" min="0" max="100" step="1" value="0"></label>
+              <button type="button" id="resetImageClone">Очистить мазки штампа</button>
+              <small>Штамп: выберите изображение, Alt+клик — источник, затем проведите по области ретуши. Мазки остаются редактируемыми и сохраняются в проекте.</small>
+              <small>Параметры хранятся в проекте отдельно от исходного изображения.</small>
+            </div>
+            <div id="model3dControls" class="model3d-controls hidden">
+              <div class="section-title"><span>3D-модель</span><button type="button" id="resetModel3d">Сбросить вид</button></div>
+              <label>Геометрия<select id="model3dGeometry"><option value="cube">Куб</option><option value="sphere">Сфера</option><option value="pyramid">Пирамида</option><option value="cylinder">Цилиндр</option><option value="custom" disabled>OBJ-сетка</option></select></label>
+              <label>Вращение X <input data-model3d-rotation="rotationX" type="range" min="-180" max="180" step="1" value="24"></label>
+              <label>Вращение Y <input data-model3d-rotation="rotationY" type="range" min="-180" max="180" step="1" value="38"></label>
+              <label>Вращение Z <input data-model3d-rotation="rotationZ" type="range" min="-180" max="180" step="1" value="0"></label>
+              <label>Глубина <input data-model3d-depth type="range" min="0.2" max="2" step="0.05" value="1"></label>
+              <div class="model3d-file-actions"><button type="button" id="importModel3d">Импорт OBJ</button><button type="button" id="exportModel3d">Экспорт OBJ</button></div>
+              <input id="model3dFile" type="file" accept=".obj,text/plain,model/obj" hidden>
+              <small>OBJ: до 5 МиБ, 20000 вершин и 40000 треугольников. Сетка хранится в проекте и экспортируется обратно в OBJ.</small>
+            </div>
             <div class="boolean-row"><button data-boolean="union" title="Объединить">◩</button><button data-boolean="subtract" title="Вычесть">◧</button><button data-boolean="intersect" title="Пересечь">◫</button><small>Булевы операции</small></div>
+            <div class="boolean-row"><input id="vectorOffsetDistance" type="number" min="-200" max="200" value="8" aria-label="Offset path в пикселях"><button id="offsetPolygon" title="Offset path">Offset</button><input id="vectorSimplifyTolerance" type="number" min="1" max="100" value="8" aria-label="Допуск simplify"><button id="simplifyPolygon" title="Упростить контур">Simplify</button></div>
+          </div>
+          <div class="panel-section plugin-section">
+            <div class="section-title"><span>Плагины проекта</span></div>
+            <button type="button" id="importProjectPlugin">＋ Установить JSON-плагин</button>
+            <input id="projectPluginFile" type="file" accept=".json,application/json" hidden>
+            <div id="projectPluginList" class="plugin-action-list"></div>
+            <small>JSON-плагины меняют фигуры, фон, коррекцию изображений, ключи громкости и фейды медиа; произвольный код не запускается.</small>
           </div>
           <div class="panel-section selection-section">
             <div class="section-title"><span>Выделение</span><button id="invertSelection">Инвертировать</button></div>
@@ -229,6 +324,12 @@
             </div>
             <button type="button" class="selection-feather" disabled title="Растушёвка пиксельных масок ещё не реализована">⌁ Растушёвка краёв · в разработке</button>
             <div class="selection-channel-controls">
+                <label for="objectName">Имя выделенного объекта</label>
+                <div><input id="objectName" type="text" maxlength="80" placeholder="Имя объекта"><button type="button" id="applyObjectName">Применить</button></div>
+                <label for="objectTags">Теги объекта</label>
+                <div><input id="objectTags" type="text" maxlength="160" placeholder="тег1, тег2"><button type="button" id="applyObjectTags">Применить</button></div>
+                <label for="selectionSearch">Найти объекты по имени или тегу</label>
+                <div><input id="selectionSearch" type="search" maxlength="160" placeholder="Имя или тег"><button type="button" id="selectBySearch">Выделить</button></div>
               <label for="selectionChannelName">Сохранить выделение объектов</label>
               <div><input id="selectionChannelName" type="text" maxlength="80" placeholder="Название выделения"><button type="button" id="saveSelection">Сохранить</button></div>
               <label for="selectionChannel">Сохранённые выделения</label>
@@ -420,7 +521,7 @@
         <div class="account-status" id="accountStatus">Режим гостя · облачная синхронизация отключена</div>
       </div>
       <div class="settings-body hidden" id="learningView">
-        <div class="settings-intro"><div class="sparkle">i</div><div><h3>Обучение и справка</h3><p>Интерактивные шаги, шаблоны, челленджи и чек-лист первых действий.</p></div></div>
+        <div class="settings-intro"><div class="sparkle">i</div><div><h3>Обучение и справка</h3><p>Запустить полный интерактивный гайд можно в любой момент кнопкой «Гайд» в верхней панели. Здесь также доступны шаблоны, челленджи и чек-лист первых действий. Проверка работ и сертификат требуют входа и сохранённого облачного проекта; проверяется структура проекта, а не художественное качество.</p></div></div>
         <div id="learningChecklist" class="learning-list"></div>
         <div class="learning-section">
           <h3>Стартовые проекты</h3>
@@ -508,6 +609,7 @@
           <button type="button" class="social-tab selected" data-social-tab="projects">Главный экран</button>
           <button type="button" class="social-tab" data-social-tab="friends">Друзья</button>
           <button type="button" class="social-tab" data-social-tab="toolbox">Общий тулбокс</button>
+          <button type="button" class="social-tab" data-social-tab="forum">Форум</button>
         </aside>
         <div class="social-content">
           <section data-social-view="projects">
@@ -524,6 +626,24 @@
           <section data-social-view="toolbox" class="hidden">
             <div class="support-section-heading"><h3>Тулбокс аккаунта</h3><button type="button" id="addToolboxFromSelection">Сохранить выделение</button></div>
             <div id="toolboxList" class="social-list">Загрузка тулбокса…</div>
+          </section>
+          <section data-social-view="forum" class="hidden">
+            <div class="support-section-heading"><h3>Форум сообщества</h3><button type="button" id="newForumTopic">Новая тема</button></div>
+            <p class="forum-notice" id="forumStatus" role="status">Загрузка форума…</p>
+            <form id="forumTopicForm" class="forum-compose hidden">
+              <label>Тема <input id="forumTopicTitle" type="text" maxlength="120" required placeholder="Краткий заголовок"></label>
+              <label>Сообщение <textarea id="forumTopicBody" maxlength="4000" rows="4" required placeholder="Опишите вопрос или поделитесь идеей"></textarea></label>
+              <div><button type="button" id="cancelForumTopic">Отмена</button><button type="submit">Опубликовать тему</button></div>
+            </form>
+            <div id="forumTopicList" class="social-list"></div>
+            <section id="forumThread" class="forum-thread hidden">
+              <div class="support-section-heading"><button type="button" id="forumBackToTopics">← Все темы</button><h3 id="forumThreadTitle"></h3></div>
+              <div id="forumReplyList" class="social-list"></div>
+              <form id="forumReplyForm" class="forum-compose">
+                <label>Ответ <textarea id="forumReplyBody" maxlength="4000" rows="3" required placeholder="Ваш ответ"></textarea></label>
+                <button type="submit">Отправить ответ</button>
+              </form>
+            </section>
           </section>
         </div>
       </div>
@@ -606,9 +726,17 @@
     <div class="assistant-messages" id="assistantMessages"><div class="assistant-message">Привет! Я Flox Mini 0.1.0.1. Могу изучить контекст холста и предложить безопасные правки.</div></div>
     <form class="assistant-input" id="assistantForm"><input id="assistantPrompt" placeholder="Напишите сообщение..." autocomplete="off"><button aria-label="Отправить">↑</button></form>
   </aside>
-  <input type="file" id="imageImport" accept=".flosk,.flox,.json,application/json,image/*" hidden>
+  <input type="file" id="imageImport" accept=".flosk,.flox,.json,application/json,image/*,audio/*,video/*" hidden>
   <script src="feature_catalog.js"></script>
   <script src="cloud-config.js"></script>
+  <script src="vendor/polygon-clipping.umd.min.js"></script>
+  <script src="vector_geometry.js"></script>
+  <script src="image_adjustments.js"></script>
+  <script src="image_clone.js"></script>
+  <script src="media_audio.js"></script>
+  <script src="media_waveform.js"></script>
+  <script src="model3d_geometry.js"></script>
+  <script src="zip_archive.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
